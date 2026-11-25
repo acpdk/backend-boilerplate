@@ -159,6 +159,14 @@ mod tests {
         assert!(!plain.verify("correct horse battery".into(), Some(hash)).await.unwrap().valid);
     }
 
+    proptest::proptest! {
+        #[test]
+        fn policy_and_breach_parser_never_panic(password in ".{0,400}", body in ".{0,400}", suffix in "[0-9A-F]{0,35}") {
+            let _ = check_policy(&password, "ada@example.com", false, "App");
+            let _ = breached(&body, &suffix);
+        }
+    }
+
     #[test]
     fn enforces_length_by_assurance_level() {
         assert!(check_policy("short-pass", "a@b.co", false, "App").is_err());

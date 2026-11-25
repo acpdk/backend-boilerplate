@@ -121,6 +121,14 @@ mod tests {
         format!("v1,{}", STANDARD.encode(mac.finalize().into_bytes()))
     }
 
+    proptest::proptest! {
+        #[test]
+        fn forged_signatures_never_verify(id in ".{0,40}", timestamp in "[0-9]{0,12}", signatures in ".{0,200}", body in proptest::collection::vec(proptest::num::u8::ANY, 0..256)) {
+            let secret = Secret::new(format!("whsec_{}", STANDARD.encode(b"0123456789abcdef0123456789abcdef")));
+            proptest::prop_assert!(!verify(&secret, &id, &timestamp, &signatures, &body, 1_700_000_000));
+        }
+    }
+
     #[test]
     fn verifies_svix_signatures() {
         let key = b"0123456789abcdef0123456789abcdef";

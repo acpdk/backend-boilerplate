@@ -128,6 +128,13 @@ mod tests {
     use super::*;
     use crate::testing;
 
+    proptest::proptest! {
+        #[test]
+        fn negotiation_always_returns_a_supported_locale(header in ".{0,200}") {
+            proptest::prop_assert!(LOCALES.contains(&negotiate_locale(Some(&header))));
+        }
+    }
+
     #[test]
     fn negotiates_supported_locales() {
         assert_eq!(negotiate_locale(Some("es-ES,es;q=0.9,en;q=0.8")), "es");

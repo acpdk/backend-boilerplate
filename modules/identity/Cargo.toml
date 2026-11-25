@@ -33,4 +33,5 @@ uuid.workspace = true
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation", "conditional-ui"] }
 
 [dev-dependencies]
+proptest.workspace = true
 kernel = { workspace = true, features = ["testing"] }

@@ -209,6 +209,13 @@ mod tests {
         BASE.iter().chain(extra).copied().collect()
     }
 
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_values_never_panic(key in "APP_[A-Z_]{1,30}", value in ".{0,100}") {
+            let _ = load(&with(&[("APP_ENV", "production"), (Box::leak(key.into_boxed_str()), Box::leak(value.into_boxed_str()))]));
+        }
+    }
+
     #[test]
     fn requires_explicit_environment() {
         assert!(matches!(load(&BASE), Err(ConfigError::Missing("APP_ENV"))));

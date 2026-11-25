@@ -138,6 +138,13 @@ mod tests {
         ids.iter().map(|id| (*id).to_owned()).collect()
     }
 
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_catalogs_never_panic(text in ".{0,500}") {
+            let _ = Catalog::parse(&text);
+        }
+    }
+
     #[test]
     fn free_plan_applies_without_subscriptions() {
         let catalog = Catalog::parse(PLANS).unwrap();

@@ -323,6 +323,15 @@ mod tests {
         assert_eq!(ip_prefix("2001:db8:abcd:12::1".parse().unwrap()), "2001:db8:abcd::/48");
     }
 
+    proptest::proptest! {
+        #[test]
+        fn cookie_parsing_never_panics(cookie in "[ -~]{0,300}") {
+            let request = axum::http::Request::builder().header(header::COOKIE, cookie).body(()).unwrap();
+            let (parts, ()) = request.into_parts();
+            let _ = token_from(&parts);
+        }
+    }
+
     #[test]
     fn reads_session_cookie() {
         let request = axum::http::Request::builder()

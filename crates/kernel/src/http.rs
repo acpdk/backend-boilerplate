@@ -239,6 +239,25 @@ mod tests {
         builder.body(Body::empty()).unwrap()
     }
 
+    proptest::proptest! {
+        #[test]
+        fn cross_site_check_never_panics(site in ".{0,40}", origin in ".{0,80}", cookie in ".{0,80}") {
+            let headers: Vec<(&str, &str)> = [("sec-fetch-site", site.as_str()), ("origin", origin.as_str()), ("cookie", cookie.as_str())]
+                .into_iter()
+                .filter(|(_, value)| axum::http::HeaderValue::from_str(value).is_ok())
+                .collect();
+            let _ = is_cross_site_with_cookies(&request("POST", &headers), ORIGIN);
+        }
+
+        #[test]
+        fn ip_prefixes_hide_the_host_part(octets in proptest::array::uniform4(0u8..), segments in proptest::array::uniform8(0u16..)) {
+            let v4 = ip_prefix(IpAddr::from(octets));
+            proptest::prop_assert!(v4.ends_with(".0/24"));
+            let v6 = ip_prefix(IpAddr::from(segments));
+            proptest::prop_assert!(v6.ends_with("::/48"));
+        }
+    }
+
     #[test]
     fn allows_safe_methods() {
         assert!(!is_cross_site_with_cookies(&request("GET", &[("cookie", "a=b")]), ORIGIN));

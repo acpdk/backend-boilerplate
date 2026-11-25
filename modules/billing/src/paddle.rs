@@ -151,6 +151,13 @@ mod tests {
         hex::encode(mac.finalize().into_bytes())
     }
 
+    proptest::proptest! {
+        #[test]
+        fn forged_headers_never_verify(header in ".{0,300}", body in proptest::collection::vec(proptest::num::u8::ANY, 0..256)) {
+            proptest::prop_assert!(!verify(&Secret::new("pdl_ntfset_test".into()), &header, &body, 1_700_000_000));
+        }
+    }
+
     #[test]
     fn verifies_paddle_signatures() {
         let secret = Secret::new("pdl_ntfset_test".into());

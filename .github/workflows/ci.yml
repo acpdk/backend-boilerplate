@@ -69,6 +69,47 @@ jobs:
       - run: cargo vet --locked
       - run: zizmor --offline .github/workflows
 
+  performance:
+    runs-on: ubuntu-24.04
+    needs: [check]
+    services:
+      postgres:
+        image: postgres:18-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-retries 12
+    env:
+      APP_ENV: development
+      APP_PUBLIC_ORIGIN: http://localhost:8080
+      APP_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      APP_MASTER_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+      APP_BLIND_INDEX_KEY: "0000000000000000000000000000000000000000000000000000000000000002"
+      BILLING_PLANS_FILE: deploy/plans.toml
+      IDENTITY_BREACH_CHECK: "false"
+      APP_LOG_FORMAT: json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
+        with:
+          tool: oha
+      - run: cargo build --release --locked -p server
+      - run: ./target/release/server migrate
+      - run: |
+          ./target/release/server serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          until curl -fsS http://localhost:8080/readyz; do sleep 1; done
+      - run: scripts/latency-budget.sh
+        env:
+          SERVER_LOG: ${{ runner.temp }}/server.log
+          P99_BUDGET_MS: "20"
+
   image:
     runs-on: ubuntu-24.04
     needs: [check, supply-chain]

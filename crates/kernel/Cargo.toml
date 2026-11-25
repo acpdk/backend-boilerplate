@@ -41,6 +41,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 kernel = { path = ".", features = ["testing"] }
 tokio.workspace = true
 serde.workspace = true

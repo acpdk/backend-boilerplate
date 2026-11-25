@@ -507,6 +507,13 @@ mod tests {
         assert!(matches!(resolve(state, &provider, &unverified, None).await, Err(AppError::Unauthenticated)));
     }
 
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_tokens_are_rejected(token in ".{0,500}", nonce in ".{0,40}") {
+            proptest::prop_assert!(validate(&provider(), &token, &nonce, 0).is_err());
+        }
+    }
+
     #[test]
     fn computes_rfc7636_challenge() {
         assert_eq!(

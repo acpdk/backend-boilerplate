@@ -534,6 +534,21 @@ pub(crate) fn session_response(token: &str, service: &Service, body: Value) -> R
 mod tests {
     use super::*;
 
+    proptest::proptest! {
+        #[test]
+        fn normalization_is_idempotent(raw in ".{0,300}") {
+            if let Ok(email) = normalize_email(&raw) {
+                proptest::prop_assert_eq!(normalize_email(&email).ok(), Some(email.clone()));
+                proptest::prop_assert!(!email.chars().any(char::is_whitespace));
+            }
+        }
+
+        #[test]
+        fn names_never_panic(raw in ".{0,300}") {
+            let _ = clean_name(&raw);
+        }
+    }
+
     #[test]
     fn normalizes_emails() {
         assert_eq!(normalize_email("  Alice@Example.COM ").unwrap(), "alice@example.com");
