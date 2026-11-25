@@ -18,5 +18,7 @@ until psql -h /tmp -d postgres -Atc "SELECT NOT pg_is_in_recovery()" 2>/dev/null
   [ "$(date +%s)" -lt "$deadline" ] || { echo "restore did not finish recovery" >&2; exit 1; }
   sleep 2
 done
+fresh=$(psql -h /tmp -d postgres -Atc "SELECT coalesce(pg_last_xact_replay_timestamp() > now() - make_interval(hours => ${RESTORE_MAX_AGE_HOURS:-24}), false)")
+[ "$fresh" = t ] || { echo "restored data is older than ${RESTORE_MAX_AGE_HOURS:-24} hours" >&2; exit 1; }
 psql -h /tmp -d "${RESTORE_CHECK_DATABASE:-app}" -v ON_ERROR_STOP=1 -Atc "${RESTORE_CHECK_SQL:-SELECT count(*) FROM pg_tables}"
 echo "restore check passed"

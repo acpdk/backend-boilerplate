@@ -1,4 +1,10 @@
-use std::{env, fmt, fs, net::SocketAddr, str::FromStr, sync::Arc, time::Duration};
+use std::{
+    env, fmt, fs,
+    net::{IpAddr, SocketAddr},
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use url::Url;
 
@@ -30,6 +36,7 @@ pub struct Config {
     pub http_addr: SocketAddr,
     pub metrics_addr: SocketAddr,
     pub public_origin: String,
+    pub trusted_proxies: Vec<Network>,
     pub product_name: String,
     pub database_url: String,
     pub database_password: Option<Secret>,
@@ -77,6 +84,9 @@ impl Config {
             http_addr: source.or("APP_HTTP_ADDR", SocketAddr::from(([0, 0, 0, 0], 8080)))?,
             metrics_addr: source.or("APP_METRICS_ADDR", SocketAddr::from(([0, 0, 0, 0], 9090)))?,
             public_origin,
+            trusted_proxies: networks(
+                &source.or::<String>("APP_TRUSTED_PROXIES", "127.0.0.1/32,::1/128".into())?,
+            )?,
             product_name: source.or("APP_PRODUCT_NAME", "App".to_owned())?,
             database_url,
             database_password: source.secret("APP_DATABASE_PASSWORD")?,
@@ -93,6 +103,50 @@ impl Config {
             log_json: source.or::<String>("APP_LOG_FORMAT", "json".into())? != "pretty",
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Network {
+    address: IpAddr,
+    prefix: u8,
+}
+
+impl Network {
+    #[must_use]
+    pub fn contains(self, ip: IpAddr) -> bool {
+        let (network, ip, width) = match (self.address, ip.to_canonical()) {
+            (IpAddr::V4(network), IpAddr::V4(ip)) => {
+                (u128::from(network.to_bits()), u128::from(ip.to_bits()), 32)
+            }
+            (IpAddr::V6(network), IpAddr::V6(ip)) => (network.to_bits(), ip.to_bits(), 128),
+            _ => return false,
+        };
+        let shift = width - u32::from(self.prefix);
+        shift >= width || network >> shift == ip >> shift
+    }
+}
+
+impl FromStr for Network {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (address, prefix) = value.trim().split_once('/').ok_or(())?;
+        let address: IpAddr = address.parse().map_err(|_| ())?;
+        let prefix: u8 = prefix.parse().map_err(|_| ())?;
+        let width = if address.is_ipv4() { 32 } else { 128 };
+        if prefix > width {
+            return Err(());
+        }
+        Ok(Self { address, prefix })
+    }
+}
+
+fn networks(value: &str) -> Result<Vec<Network>, ConfigError> {
+    value
+        .split(',')
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| part.parse().map_err(|()| ConfigError::Invalid("APP_TRUSTED_PROXIES")))
+        .collect()
 }
 
 fn key(source: &Env, name: &'static str) -> Result<Option<[u8; 32]>, ConfigError> {
@@ -188,6 +242,21 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn networks_match_their_prefix() {
+        let edge: Network = "172.30.0.0/24".parse().unwrap();
+        assert!(edge.contains("172.30.0.9".parse().unwrap()));
+        assert!(edge.contains("::ffff:172.30.0.9".parse().unwrap()));
+        assert!(!edge.contains("172.31.0.9".parse().unwrap()));
+        assert!(!edge.contains("::1".parse().unwrap()));
+        let any: Network = "0.0.0.0/0".parse().unwrap();
+        assert!(any.contains("8.8.8.8".parse().unwrap()));
+        let loopback: Network = "::1/128".parse().unwrap();
+        assert!(loopback.contains("::1".parse().unwrap()));
+        assert!("10.0.0.0/33".parse::<Network>().is_err());
+        assert!("10.0.0.0".parse::<Network>().is_err());
+    }
 
     fn load(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
         let map: HashMap<String, String> =

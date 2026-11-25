@@ -52,22 +52,23 @@ pub struct Query<T>(pub T);
 #[derive(Debug, Clone, Copy)]
 pub struct ClientIp(pub IpAddr);
 
-impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+impl FromRequestParts<AppState> for ClientIp {
     type Rejection = AppError;
 
     fn from_request_parts(
         parts: &mut Parts,
-        _: &S,
+        state: &AppState,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
-        ready(
-            parts
-                .headers
-                .get("cf-connecting-ip")
-                .and_then(|value| value.to_str().ok()?.parse().ok())
-                .or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip()))
-                .map(Self)
-                .ok_or_else(|| AppError::internal("client address unavailable")),
-        )
+        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip().to_canonical());
+        let forwarded =
+            || parts.headers.get("cf-connecting-ip").and_then(|value| value.to_str().ok()?.parse().ok());
+        let client = match peer {
+            Some(peer) if !state.config.trusted_proxies.iter().any(|network| network.contains(peer)) => {
+                Some(peer)
+            }
+            _ => forwarded().or(peer),
+        };
+        ready(client.map(Self).ok_or_else(|| AppError::internal("client address unavailable")))
     }
 }
 
@@ -277,6 +278,24 @@ mod tests {
             proptest::prop_assert!(v6.ends_with("::/48"));
             proptest::prop_assert!(ClientIp(IpAddr::from(segments)).bucket().ends_with("::/64"));
         }
+    }
+
+    #[tokio::test]
+    async fn trusts_forwarded_addresses_only_from_proxies() {
+        let state =
+            crate::testing::state(sqlx::PgPool::connect_lazy("postgres://localhost/none").unwrap(), []);
+        let client = |peer: Option<&str>| {
+            let mut request = request("GET", &[("cf-connecting-ip", "198.51.100.4")]);
+            if let Some(peer) = peer {
+                request.extensions_mut().insert(ConnectInfo(SocketAddr::new(peer.parse().unwrap(), 4000)));
+            }
+            let (mut parts, ()) = request.map(|_| ()).into_parts();
+            let state = state.clone();
+            async move { ClientIp::from_request_parts(&mut parts, &state).await.unwrap().0.to_string() }
+        };
+        assert_eq!(client(Some("127.0.0.1")).await, "198.51.100.4");
+        assert_eq!(client(Some("203.0.113.8")).await, "203.0.113.8");
+        assert_eq!(client(None).await, "198.51.100.4");
     }
 
     #[test]

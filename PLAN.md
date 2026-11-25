@@ -166,7 +166,7 @@ Middleware order, outermost first:
 2. Panic catcher → 500 problem response
 3. Timeout (default 10 s) and body limit (default 1 MiB)
 4. Concurrency limit + load shedding (503 with `Retry-After`)
-5. Real client IP from `CF-Connecting-IP`, only trusted because the app is reachable solely through the tunnel
+5. Real client IP from `CF-Connecting-IP`, trusted only when the connection comes from `APP_TRUSTED_PROXIES` (the cloudflared network)
 6. Rate limit (IP and account buckets in `moka`)
 7. CSRF guard: unsafe methods require `Sec-Fetch-Site: same-origin` (or a matching `Origin`) unless authenticated with an API key
 8. GPC detection (`Sec-GPC: 1`) attached to the request context
@@ -297,7 +297,7 @@ Paddle is the Merchant of Record: it handles VAT/sales tax, invoicing, PCI scope
 
 - `Mailer` trait with two implementations: `Resend` (HTTPS API) and `Log` (development and tests).
 - Templates use `askama` (compile-time checked HTML + text) with per-locale variants.
-- Every send is a job: retries with backoff, and an idempotency key per message.
+- Every send is a job: retries with backoff, and an idempotency key per message. Resend validation errors (400, 422) are logged and not retried.
 - Webhooks verify Svix signatures (`svix-id`, `svix-timestamp`, `svix-signature`). Bounces and complaints feed `mail.suppressions`.
 - Transactional mail only by default. Marketing mail requires a recorded consent and carries a one-click unsubscribe (RFC 8058).
 - Data minimization: only the recipient address and rendered content are sent; no internal ids in tags.
@@ -373,7 +373,7 @@ Paddle is the Merchant of Record: it handles VAT/sales tax, invoicing, PCI scope
 - PII columns (email, name, phone, OAuth subject) are encrypted with the user's DEK using AES-256-GCM. The associated data is `table:column:row_id`, so ciphertexts cannot be swapped between rows.
 - Email lookup uses a blind index, `HMAC-SHA256(normalized_email)`, with a separate key.
 - Erasure deletes the DEK, making every copy of that user's data unreadable, including backups. `vault` backups have a 7 day retention, while the main database keeps 30 days. Erasure therefore reaches all backups within 7 days, which is documented in the privacy policy.
-- Decrypted DEKs are cached in memory for 5 minutes at most.
+- Decrypted DEKs are cached in memory for 5 minutes at most. `shred` sends a `NOTIFY` so every replica evicts the key at once.
 
 ### 7.4 Supply chain
 
@@ -602,7 +602,7 @@ Status: done locally (80 tests); staging delivery needs a real Resend key and ve
 - Each message carries a UUIDv7 id sent as Resend's `Idempotency-Key` (valid 24 h), so job retries never send duplicates.
 - Suppressions store SHA-256 of the normalized address, not the address itself. They come from permanent bounces, complaints and `email.suppressed` events. Suppressed recipients are skipped before any call to Resend.
 - Webhooks are verified with the Svix scheme (`svix-id.svix-timestamp.body`, HMAC-SHA256, 5 minute tolerance). Replays are dropped by event id, kept 30 days.
-- The lockout email is sent once, when an account reaches 10 failed sign-ins in 15 minutes.
+- Ten failed sign-ins from one network lock that address for that network for 15 minutes. Fifty across all networks require Turnstile and send one warning email.
 - Production requires `RESEND_API_KEY_FILE`, `RESEND_WEBHOOK_SECRET_FILE` and `MAIL_FROM`. Point the Resend webhook at `https://app.example.com/api/v1/webhooks/resend`.
 - Deferred: a per-message delivery log (`mail.messages`) and RFC 8058 one-click unsubscribe, both with marketing consent in phase 5.
 - `RUSTSEC-2026-0374` (`basic-toml`, unmaintained) is reported as a warning only. It is a build-time dependency of `askama_derive` and does not reach the binary.

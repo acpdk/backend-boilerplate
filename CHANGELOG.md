@@ -11,6 +11,9 @@ Security fixes from the first audit:
 - Members cannot change or remove members who hold permissions they lack; transfers and deletions re-check ownership under lock; erasure counts co-owners correctly under RLS.
 - Paddle subscriptions must carry the `checkout_token` from `GET /orgs/{org_id}/billing`; events for deleted organizations are ignored.
 - The job worker or HTTP server stopping now stops the process; `/readyz` also checks the vault database.
+- Shredding a data key evicts it from every replica through `NOTIFY vault_shred`.
+- `CF-Connecting-IP` is only trusted from `APP_TRUSTED_PROXIES` (default loopback; the compose stack trusts the cloudflared network).
+- Resend validation errors are no longer retried. The restore drill fails when the restored data is older than `RESTORE_MAX_AGE_HOURS`.
 
 Migration note: the `kernel_audit` init migration changed (users can read their own organization-scoped audit rows for exports). Recreate development databases.
 

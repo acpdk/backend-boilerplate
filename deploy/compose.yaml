@@ -12,6 +12,7 @@ x-hardened: &hardened
 x-app-env: &app-env
   APP_ENV: production
   APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?}
+  APP_TRUSTED_PROXIES: 172.30.0.0/24
   APP_PRODUCT_NAME: ${APP_PRODUCT_NAME:?}
   APP_DATABASE_URL: postgres://app@localhost/app?host=/var/run/postgresql
   APP_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password

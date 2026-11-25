@@ -54,11 +54,11 @@ impl Resend {
         if status.is_success() {
             return Ok(());
         }
-        let body = response.text().await.unwrap_or_default();
-        let retryable = status == StatusCode::TOO_MANY_REQUESTS
-            || status.is_server_error()
-            || body.contains("concurrent_idempotent_requests");
-        tracing::warn!(message_id = %message.id, %status, retryable, "resend rejected mail");
+        if matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY) {
+            tracing::error!(message_id = %message.id, %status, "resend rejected mail permanently, not retrying");
+            return Ok(());
+        }
+        tracing::warn!(message_id = %message.id, %status, "resend rejected mail, retrying");
         Err(AppError::internal(format!("resend responded {status}")))
     }
 }

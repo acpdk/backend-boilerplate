@@ -8,13 +8,15 @@ use hmac::{Hmac, Mac};
 use moka::sync::Cache;
 use rand::RngExt;
 use sha2::Sha256;
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgListener};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{AppError, AppState, ConfigError, Secret};
 
 const VERSION: u8 = 1;
 const NONCE_LEN: usize = 12;
+const SHRED_CHANNEL: &str = "vault_shred";
 
 #[derive(Clone)]
 pub struct Vault {
@@ -112,8 +114,34 @@ impl Vault {
     }
 
     pub async fn shred(&self, subject: Uuid) -> Result<(), AppError> {
-        sqlx::query!("DELETE FROM vault.data_keys WHERE subject_id = $1", subject).execute(&self.db).await?;
+        let mut tx = self.db.begin().await?;
+        sqlx::query!("DELETE FROM vault.data_keys WHERE subject_id = $1", subject).execute(&mut *tx).await?;
+        sqlx::query!("SELECT pg_notify($1, $2)", SHRED_CHANNEL, subject.to_string())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         self.keys.invalidate(&subject);
+        Ok(())
+    }
+
+    pub async fn watch_shreds(
+        self: Arc<Self>,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> Result<(), sqlx::Error> {
+        let mut listener = PgListener::connect_with(&self.db).await?;
+        listener.listen(SHRED_CHANNEL).await?;
+        while !*shutdown.borrow() {
+            tokio::select! {
+                notification = listener.try_recv() => match notification? {
+                    Some(notification) => match Uuid::try_parse(notification.payload()) {
+                        Ok(subject) => self.keys.invalidate(&subject),
+                        Err(_) => self.keys.invalidate_all(),
+                    },
+                    None => self.keys.invalidate_all(),
+                },
+                _ = shutdown.changed() => {}
+            }
+        }
         Ok(())
     }
 
@@ -176,6 +204,30 @@ mod tests {
         *tampered.last_mut().unwrap() ^= 1;
         assert!(open(&cipher, "users.email:1", &tampered).is_err());
         assert_ne!(seal(&cipher, "x", b"same").unwrap(), seal(&cipher, "x", b"same").unwrap());
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn shredding_on_one_replica_evicts_the_key_on_others(db: PgPool) {
+        crate::db::vault_migrator().run(&db).await.unwrap();
+        let subject = Uuid::now_v7();
+        let first = Arc::new(Vault::new(db.clone(), &[1; 32], [2; 32]).unwrap());
+        let second = Vault::new(db, &[1; 32], [2; 32]).unwrap();
+        let sealed = first.encrypt(subject, "test", "secret").await.unwrap();
+        let (stop, stopped) = watch::channel(false);
+        let watcher = tokio::spawn(Arc::clone(&first).watch_shreds(stopped));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        second.shred(subject).await.unwrap();
+        let mut evicted = false;
+        for _ in 0..50 {
+            if first.decrypt(subject, "test", &sealed).await.unwrap().is_none() {
+                evicted = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stop.send(true).unwrap();
+        watcher.await.unwrap().unwrap();
+        assert!(evicted);
     }
 
     #[test]

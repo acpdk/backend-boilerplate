@@ -73,6 +73,8 @@ pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Re
     tracing::info!(addr = %state.config.http_addr, "listening");
     let http_server = axum::serve(listener, app).with_graceful_shutdown(wait(stopped.clone())).into_future();
 
+    let shreds = state.vault().map_err(|_| StartupError::MissingService("vault"))?.clone();
+    let mut shreds = tokio::spawn(shreds.watch_shreds(stopped.clone()));
     let mut worker = tokio::spawn(jobs::run_worker(state, stopped));
     let mut servers = tokio::spawn(async move { tokio::try_join!(http_server, metrics_server) });
 
@@ -80,11 +82,13 @@ pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Re
         () = terminated() => None,
         result = &mut worker => Some(format!("job worker stopped: {result:?}")),
         result = &mut servers => Some(format!("server stopped: {result:?}")),
+        result = &mut shreds => Some(format!("vault key watcher stopped: {result:?}")),
     };
     let _ = stop.send(true);
     if let Some(reason) = failure {
         worker.abort();
         servers.abort();
+        shreds.abort();
         return Err(StartupError::Stopped(reason));
     }
     tracing::info!("shutting down");
