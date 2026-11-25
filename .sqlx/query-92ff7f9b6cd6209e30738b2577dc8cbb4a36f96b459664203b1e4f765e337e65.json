@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT email, name, email_verified_at IS NOT NULL AS \"email_verified!\" FROM identity.users WHERE id = $1",
+  "query": "SELECT id, email, name, email_verified_at IS NOT NULL AS \"email_verified!\" FROM identity.users WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "identity.users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "email",
         "type_info": "Text",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "email_verified!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -40,8 +51,9 @@
     "nullable": [
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "b46d57ee270674cf1d9855f6fa9f34b1b567397eca807d863b89124c6e545d85"
+  "hash": "92ff7f9b6cd6209e30738b2577dc8cbb4a36f96b459664203b1e4f765e337e65"
 }

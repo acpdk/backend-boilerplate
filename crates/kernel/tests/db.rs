@@ -6,11 +6,15 @@ use uuid::Uuid;
 
 #[sqlx::test(migrations = "./migrations")]
 async fn tenant_transactions_are_isolated_by_rls(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    db::user_tx(&pool, Uuid::now_v7()).await.unwrap().commit().await.unwrap();
+    sqlx::query("SELECT kernel.current_org()").execute(&mut *conn).await.unwrap();
+    drop(conn);
     sqlx::raw_sql(
         "CREATE TABLE notes (org_id uuid NOT NULL, body text NOT NULL);
          ALTER TABLE notes ENABLE ROW LEVEL SECURITY;
          ALTER TABLE notes FORCE ROW LEVEL SECURITY;
-         CREATE POLICY tenant ON notes USING (org_id = current_setting('app.org_id')::uuid);
+         CREATE POLICY tenant ON notes USING (org_id = kernel.current_org());
          GRANT SELECT ON notes TO app;",
     )
     .execute(&pool)

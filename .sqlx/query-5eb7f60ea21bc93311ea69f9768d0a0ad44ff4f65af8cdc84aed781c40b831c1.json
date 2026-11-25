@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tenancy.organizations WHERE id = $1 AND personal_owner IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5eb7f60ea21bc93311ea69f9768d0a0ad44ff4f65af8cdc84aed781c40b831c1"
+}

@@ -1,0 +1,166 @@
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+};
+use identity::Authenticated;
+use kernel::{
+    AppError, AppState, db,
+    http::Json,
+    mail::{Message, queue_mail},
+    token,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::{
+    MEMBERS_INVITE, MEMBERS_READ,
+    member::{Member, role_permissions, service},
+};
+
+const INVITATION_TTL_SECS: f64 = 604_800.0;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Invite {
+    email: String,
+    role_id: Uuid,
+}
+
+pub(crate) async fn create(
+    State(state): State<AppState>,
+    member: Member,
+    Json(input): Json<Invite>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    member.require(MEMBERS_INVITE)?;
+    let inviter = member.user()?.user_id;
+    let email = identity::normalize_email(&input.email)?;
+    let mut tx = member.tx(&state.db).await?;
+    let role = sqlx::query!(
+        "SELECT r.builtin, r.permissions, o.name AS org_name FROM tenancy.roles r
+         JOIN tenancy.organizations o ON o.id = r.org_id WHERE r.id = $1 AND r.org_id = $2",
+        input.role_id,
+        member.org_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Invalid("unknown role".into()))?;
+    let granted = role_permissions(member.registry(), role.builtin.as_deref(), &role.permissions);
+    if role.builtin.as_deref() == Some("owner")
+        || (!member.owner && !granted.is_subset_of(member.permissions))
+    {
+        return Err(AppError::Forbidden);
+    }
+    let token = format!("{}.{}", member.org_id.simple(), token::random_token());
+    let id = sqlx::query_scalar!(
+        "INSERT INTO tenancy.invitations (org_id, email, role_id, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
+         ON CONFLICT (org_id, email) DO UPDATE SET role_id = excluded.role_id, token_hash = excluded.token_hash,
+           invited_by = excluded.invited_by, expires_at = excluded.expires_at
+         RETURNING id",
+        member.org_id,
+        email,
+        input.role_id,
+        token::hash_token(&token),
+        inviter,
+        INVITATION_TTL_SECS
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let link = format!("{}/accept-invitation#token={token}", service(&state)?.origin);
+    let message = Message {
+        to: email,
+        subject: format!("You are invited to {}", role.org_name),
+        text: format!("You have been invited to join {}. Accept within 7 days: {link}", role.org_name),
+    };
+    queue_mail(&state, &mut tx, &message).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+#[derive(Serialize)]
+pub(crate) struct Invitation {
+    id: Uuid,
+    email: String,
+    role_id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    member: Member,
+) -> Result<Json<Vec<Invitation>>, AppError> {
+    member.require(MEMBERS_READ)?;
+    let mut tx = member.tx(&state.db).await?;
+    let invitations = sqlx::query_as!(
+        Invitation,
+        "SELECT id, email, role_id, expires_at FROM tenancy.invitations WHERE org_id = $1 AND expires_at > now()
+         ORDER BY created_at",
+        member.org_id
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(invitations))
+}
+
+pub(crate) async fn revoke(
+    State(state): State<AppState>,
+    member: Member,
+    Path((_, id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    member.require(MEMBERS_INVITE)?;
+    let mut tx = member.tx(&state.db).await?;
+    let deleted =
+        sqlx::query!("DELETE FROM tenancy.invitations WHERE id = $2 AND org_id = $1", member.org_id, id)
+            .execute(&mut *tx)
+            .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Accept {
+    token: String,
+}
+
+pub(crate) async fn accept(
+    State(state): State<AppState>,
+    Authenticated(session): Authenticated,
+    Json(input): Json<Accept>,
+) -> Result<Json<Value>, AppError> {
+    let invalid = || AppError::Invalid("invalid or expired invitation".into());
+    let org_id =
+        input.token.split_once('.').and_then(|(org, _)| Uuid::try_parse(org).ok()).ok_or_else(invalid)?;
+    let mut tx = db::tenant_tx(&state.db, org_id).await?;
+    let invitation = sqlx::query!(
+        "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()
+         RETURNING email, role_id",
+        token::hash_token(&input.token),
+        org_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(invalid)?;
+    let user = identity::find_user(&mut tx, session.user_id).await?.ok_or(AppError::Unauthenticated)?;
+    if !user.email_verified || user.email != invitation.email {
+        return Err(AppError::Forbidden);
+    }
+    sqlx::query!(
+        "INSERT INTO tenancy.memberships (org_id, user_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        org_id,
+        session.user_id,
+        invitation.role_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    service(&state)?.forget(org_id, session.user_id);
+    Ok(Json(json!({ "org_id": org_id })))
+}

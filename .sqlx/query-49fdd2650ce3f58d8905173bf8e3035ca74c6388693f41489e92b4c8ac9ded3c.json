@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tenancy.invitations WHERE id = $2 AND org_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "49fdd2650ce3f58d8905173bf8e3035ca74c6388693f41489e92b4c8ac9ded3c"
+}

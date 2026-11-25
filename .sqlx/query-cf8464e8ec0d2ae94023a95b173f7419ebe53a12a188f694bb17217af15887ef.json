@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tenancy.api_keys (org_id, name, token_hash, permissions, created_by, expires_at)\n         VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6)) RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenancy.api_keys",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "TextArray",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cf8464e8ec0d2ae94023a95b173f7419ebe53a12a188f694bb17217af15887ef"
+}

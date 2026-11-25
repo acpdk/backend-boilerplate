@@ -13,6 +13,7 @@ publish = false
 kernel = { path = "crates/kernel" }
 app = { path = "app" }
 identity = { path = "modules/identity" }
+tenancy = { path = "modules/tenancy" }
 axum = { version = "0.8.9", features = ["macros", "http2"] }
 http = "1.5.0"
 argon2 = "0.6.0"

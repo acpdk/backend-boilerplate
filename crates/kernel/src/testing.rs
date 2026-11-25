@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt;
 
 use crate::{
@@ -100,6 +100,12 @@ pub async fn app(
     let migrator =
         db::migrator(&modules).unwrap_or_else(|error| unreachable!("migrations are valid: {error}"));
     migrator.run(&db).await.unwrap_or_else(|error| unreachable!("migrations apply: {error}"));
+    let db = PgPoolOptions::new()
+        .max_connections(8)
+        .after_connect(|conn, _| Box::pin(async move { conn.execute("SET ROLE app").await.map(|_| ()) }))
+        .connect_with(db.connect_options().as_ref().clone())
+        .await
+        .unwrap_or_else(|error| unreachable!("app role pool connects: {error}"));
     let outbox = Outbox::default();
     let mut services = Services::default();
     services.insert(MailerService(Arc::new(outbox.clone())));

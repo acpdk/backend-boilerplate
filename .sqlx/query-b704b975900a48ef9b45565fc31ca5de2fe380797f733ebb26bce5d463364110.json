@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM tenancy.memberships m JOIN tenancy.roles r ON r.id = m.role_id\n           WHERE m.org_id = $1 AND r.builtin = 'owner'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b704b975900a48ef9b45565fc31ca5de2fe380797f733ebb26bce5d463364110"
+}

@@ -582,6 +582,15 @@ Status: done. Verified locally: 29 tests (including RLS isolation and job queue 
 
 Exit: full auth flow tests pass; RLS proven by a cross-tenant access test.
 
+Status: done. 69 tests across the workspace, and every module test runs under the restricted `app` role, so grants and RLS are exercised. Implementation notes:
+- Kernel gained `Env` for module settings, a typed service registry (`Module::init`), the permission registry (`Module::permissions`, `u128` bitsets), `RateLimiter`, the mail queue (`kernel.send_mail` job, log mailer outside production), `Outbound` with a host allowlist, and `kernel.current_org()` / `kernel.current_user_id()` SQL helpers. A pooled connection returns `''` for a tenant setting it has seen before, so policies must use these helpers.
+- Session and membership caches live 10 s per replica and are invalidated locally on change. A revoked session keeps working for up to 10 s on other replicas. Cross-replica invalidation through `LISTEN/NOTIFY` arrives with the Valkey step of §9.6.
+- Second factor: a confirmed TOTP makes password logins AAL1 until a code or recovery code is entered. Passkey sign-in is AAL2 on its own. Organizations can require AAL2 (`require_mfa`).
+- API keys have the form `sk_<org>_<secret>`; the embedded org id lets RLS scope the lookup before authentication.
+- Deferred: device-bound passkey attestation for admin roles (phase 6), lockout notification email (phase 3, with templates), TOTP secret encryption (phase 5), OpenAPI annotations (phase 6).
+- Production refuses to start without a real mailer, so the first production deploy follows phase 3.
+- `RUSTSEC-2023-0071` (`rsa`, pulled in by `webauthn-rs`) is ignored with a recorded reason: only public-key verification is used, and the Marvin attack targets private-key operations.
+
 ### Phase 3 — Mail
 - Resend mailer, askama templates, locales, suppression list, Svix webhooks
 

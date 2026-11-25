@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT personal_owner FROM tenancy.organizations WHERE id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "personal_owner",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenancy.organizations",
+            "name": "personal_owner"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "89f7b2f41794ca8621fa5d8df1b5e2785a85a1b0d07d319ecd8b59c4761ee91f"
+}

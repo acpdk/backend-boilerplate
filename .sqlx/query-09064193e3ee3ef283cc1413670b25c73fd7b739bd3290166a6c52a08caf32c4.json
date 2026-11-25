@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenancy.roles SET name = coalesce($3, name), permissions = coalesce($4, permissions)\n         WHERE id = $2 AND org_id = $1 AND builtin IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "09064193e3ee3ef283cc1413670b25c73fd7b739bd3290166a6c52a08caf32c4"
+}

@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use identity::Identity;
 use kernel::{Config, Env, Kernel, Module, StartupError, telemetry};
+use tenancy::Tenancy;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -31,7 +32,7 @@ async fn run() -> Result<(), StartupError> {
 }
 
 fn modules() -> Vec<Box<dyn Module>> {
-    let mut modules: Vec<Box<dyn Module>> = vec![Box::new(Kernel), Box::new(Identity)];
+    let mut modules: Vec<Box<dyn Module>> = vec![Box::new(Kernel), Box::new(Identity), Box::new(Tenancy)];
     modules.extend(app::modules());
     modules
 }

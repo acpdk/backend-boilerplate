@@ -22,8 +22,20 @@ pub async fn connect(config: &Config) -> Result<PgPool, sqlx::Error> {
 }
 
 pub async fn tenant_tx(db: &PgPool, org_id: Uuid) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    scoped_tx(db, "app.org_id", org_id).await
+}
+
+pub async fn user_tx(db: &PgPool, user_id: Uuid) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    scoped_tx(db, "app.user_id", user_id).await
+}
+
+async fn scoped_tx(
+    db: &PgPool,
+    setting: &str,
+    id: Uuid,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = db.begin().await?;
-    sqlx::query!("SELECT set_config('app.org_id', $1, true)", org_id.to_string()).fetch_one(&mut *tx).await?;
+    sqlx::query!("SELECT set_config($1, $2, true)", setting, id.to_string()).fetch_one(&mut *tx).await?;
     Ok(tx)
 }
 

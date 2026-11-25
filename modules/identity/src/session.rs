@@ -28,6 +28,15 @@ pub struct SessionUser {
     token_hash: Vec<u8>,
 }
 
+impl SessionUser {
+    pub fn require_recent(&self) -> Result<(), AppError> {
+        if OffsetDateTime::now_utc() - self.authenticated_at > STEP_UP_WINDOW {
+            return Err(AppError::StepUpRequired);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Client {
     pub user_agent: String,
@@ -221,9 +230,7 @@ impl FromRequestParts<AppState> for RecentAuth {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let Authenticated(session) = Authenticated::from_request_parts(parts, state).await?;
-        if OffsetDateTime::now_utc() - session.authenticated_at > STEP_UP_WINDOW {
-            return Err(AppError::StepUpRequired);
-        }
+        session.require_recent()?;
         Ok(Self(session))
     }
 }

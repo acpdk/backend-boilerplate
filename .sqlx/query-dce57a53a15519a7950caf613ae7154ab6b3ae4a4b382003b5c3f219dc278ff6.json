@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenancy.memberships m SET role_id = r.id FROM tenancy.roles r\n         WHERE m.org_id = $1 AND r.org_id = $1\n           AND ((m.user_id = $2 AND r.builtin = 'owner') OR (m.user_id = $3 AND r.builtin = 'admin'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dce57a53a15519a7950caf613ae7154ab6b3ae4a4b382003b5c3f219dc278ff6"
+}

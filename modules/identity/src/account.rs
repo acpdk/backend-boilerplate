@@ -35,7 +35,7 @@ impl Event for UserRegistered {
     const NAME: &'static str = "identity.user_registered";
 }
 
-pub(crate) fn normalize_email(raw: &str) -> Result<String, AppError> {
+pub fn normalize_email(raw: &str) -> Result<String, AppError> {
     let email = raw.trim().to_lowercase();
     let valid = email.len() <= 254
         && !email.chars().any(char::is_whitespace)
@@ -447,6 +447,7 @@ pub(crate) fn session_response(token: &str, service: &Service, body: Value) -> R
 
 #[derive(Debug, Clone)]
 pub struct UserProfile {
+    pub id: Uuid,
     pub email: String,
     pub name: String,
     pub email_verified: bool,
@@ -455,10 +456,21 @@ pub struct UserProfile {
 pub async fn find_user(conn: &mut PgConnection, user_id: Uuid) -> Result<Option<UserProfile>, AppError> {
     Ok(sqlx::query_as!(
         UserProfile,
-        r#"SELECT email, name, email_verified_at IS NOT NULL AS "email_verified!" FROM identity.users WHERE id = $1"#,
+        r#"SELECT id, email, name, email_verified_at IS NOT NULL AS "email_verified!" FROM identity.users WHERE id = $1"#,
         user_id
     )
     .fetch_optional(conn)
+    .await?)
+}
+
+pub async fn find_users(conn: &mut PgConnection, user_ids: &[Uuid]) -> Result<Vec<UserProfile>, AppError> {
+    Ok(sqlx::query_as!(
+        UserProfile,
+        r#"SELECT id, email, name, email_verified_at IS NOT NULL AS "email_verified!"
+           FROM identity.users WHERE id = ANY($1)"#,
+        user_ids
+    )
+    .fetch_all(conn)
     .await?)
 }
 

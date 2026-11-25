@@ -14,7 +14,7 @@ use axum::{
 use kernel::{AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger};
 use sqlx::migrate::Migrator;
 
-pub use account::{UserProfile, UserRegistered, find_user};
+pub use account::{UserProfile, UserRegistered, find_user, find_users, normalize_email};
 pub use session::{Authenticated, RecentAuth, Session, SessionUser};
 
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(r.builtin, 'custom') AS \"builtin!\" FROM tenancy.memberships m\n           JOIN tenancy.roles r ON r.id = m.role_id WHERE m.org_id = $1 AND m.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "builtin!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ad22ff27aec5fb2b724a71a5e2de1f87623648303f8be7c462348e7bfa9d0548"
+}
