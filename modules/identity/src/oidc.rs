@@ -311,19 +311,30 @@ pub(crate) async fn resolve(
             .map(crate::account::normalize_email)
             .transpose()?
             .ok_or(AppError::Unauthenticated)?;
-        let existing = sqlx::query_scalar!(
-            "SELECT id FROM identity.users WHERE email_index = $1",
+        if !provider.trusted_email {
+            return Err(AppError::Conflict(
+                "sign in with your email and link this provider from settings".into(),
+            ));
+        }
+        let existing = sqlx::query!(
+            r#"SELECT id, email_verified_at IS NOT NULL AS "verified!" FROM identity.users WHERE email_index = $1
+               FOR UPDATE"#,
             profile::email_index(state, &email)?
         )
         .fetch_optional(&mut *tx)
         .await?;
         match existing {
-            Some(_) if !provider.trusted_email => {
-                return Err(AppError::Conflict(
-                    "sign in with your password and link this provider from settings".into(),
-                ));
+            Some(user) if user.verified => user.id,
+            Some(user) => {
+                sqlx::query!("DELETE FROM identity.passwords WHERE user_id = $1", user.id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query!("UPDATE identity.users SET email_verified_at = now() WHERE id = $1", user.id)
+                    .execute(&mut *tx)
+                    .await?;
+                session::revoke_all(&mut tx, service(state)?, user.id, None).await?;
+                user.id
             }
-            Some(user_id) => user_id,
             None => {
                 let user_id = Uuid::now_v7();
                 let sealed = profile::seal(state, user_id, &email, "").await?;
@@ -488,6 +499,37 @@ mod tests {
         let linked =
             resolve(state, &untrusted, &claims("c-1", "ada@example.com"), Some(created)).await.unwrap();
         assert_eq!(linked, created);
+        assert!(matches!(
+            resolve(state, &untrusted, &claims("c-2", "fresh@example.com"), None).await,
+            Err(AppError::Conflict(_))
+        ));
+
+        let squatter = Uuid::now_v7();
+        let sealed = profile::seal(state, squatter, "eve@example.com", "").await.unwrap();
+        sqlx::query!(
+            "INSERT INTO identity.users (id, email_index, email_sealed, name_sealed) VALUES ($1, $2, $3, $4)",
+            squatter,
+            sealed.index,
+            sealed.email,
+            sealed.name
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query!("INSERT INTO identity.passwords (user_id, hash) VALUES ($1, 'x')", squatter)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolve(state, &provider, &claims("g-4", "eve@example.com"), None).await.unwrap(),
+            squatter
+        );
+        let password =
+            sqlx::query_scalar!("SELECT hash FROM identity.passwords WHERE user_id = $1", squatter)
+                .fetch_optional(&state.db)
+                .await
+                .unwrap();
+        assert!(password.is_none());
 
         let mut unverified = claims("g-3", "new@example.com");
         unverified.email_verified = false;

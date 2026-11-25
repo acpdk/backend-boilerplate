@@ -1,8 +1,9 @@
 use axum::{extract::State, http::StatusCode, response::Response};
-use kernel::{AppError, AppState, http::Json, token};
+use kernel::{AppError, AppState, http::Json};
 use rand::RngExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::PgConnection;
 use totp_rs::{Builder, Secret, Totp};
 use uuid::Uuid;
 
@@ -36,6 +37,10 @@ fn recovery_code() -> String {
         .map(|_| char::from(RECOVERY_ALPHABET[rng.random_range(0..RECOVERY_ALPHABET.len())]))
         .collect();
     format!("{}-{}", &chars[..5], &chars[5..])
+}
+
+fn code_index(state: &AppState, code: &str) -> Result<Vec<u8>, AppError> {
+    Ok(state.vault()?.blind_index(&format!("recovery:{}", normalize_code(code))))
 }
 
 fn normalize_code(code: &str) -> String {
@@ -76,7 +81,13 @@ pub(crate) struct CodeInput {
     code: String,
 }
 
-async fn check_totp(state: &AppState, user_id: Uuid, code: &str, confirmed: bool) -> Result<(), AppError> {
+async fn check_totp(
+    state: &AppState,
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    code: &str,
+    confirmed: bool,
+) -> Result<(), AppError> {
     let service = service(state)?;
     service.mfa_attempts.hit(&user_id.to_string())?;
     let row = sqlx::query!(
@@ -84,7 +95,7 @@ async fn check_totp(state: &AppState, user_id: Uuid, code: &str, confirmed: bool
         user_id,
         confirmed
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or(AppError::Unauthenticated)?;
     let encoded = state
@@ -103,7 +114,7 @@ async fn check_totp(state: &AppState, user_id: Uuid, code: &str, confirmed: bool
         user_id,
         step
     )
-    .execute(&state.db)
+    .execute(conn)
     .await?;
     if accepted.rows_affected() == 0 {
         return Err(AppError::Unauthenticated);
@@ -118,10 +129,10 @@ pub(crate) async fn confirm(
     RecentAuth(session): RecentAuth,
     Json(input): Json<CodeInput>,
 ) -> Result<Response, AppError> {
-    check_totp(&state, session.user_id, &input.code, false).await?;
     let codes: Vec<String> = (0..RECOVERY_CODES).map(|_| recovery_code()).collect();
-    let hashes: Vec<Vec<u8>> = codes.iter().map(|code| token::hash_token(code)).collect();
+    let hashes = codes.iter().map(|code| code_index(&state, code)).collect::<Result<Vec<_>, _>>()?;
     let mut tx = state.db.begin().await?;
+    check_totp(&state, &mut tx, session.user_id, &input.code, false).await?;
     sqlx::query!("DELETE FROM identity.recovery_codes WHERE user_id = $1", session.user_id)
         .execute(&mut *tx)
         .await?;
@@ -149,9 +160,11 @@ pub(crate) async fn disable(
     sqlx::query!("DELETE FROM identity.recovery_codes WHERE user_id = $1", session.user_id)
         .execute(&mut *tx)
         .await?;
+    let service = service(&state)?;
+    session::revoke_all(&mut tx, service, session.user_id, Some(session.session_id)).await?;
     alert(&state, &mut tx, session.user_id, "identity.totp_disabled", &Email::TotpDisabled).await?;
     tx.commit().await?;
-    service(&state)?.sessions.invalidate_all();
+    service.sessions.invalidate_all();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -161,9 +174,9 @@ pub(crate) async fn verify_totp(
     Session(session): Session,
     Json(input): Json<CodeInput>,
 ) -> Result<Response, AppError> {
-    check_totp(&state, session.user_id, &input.code, true).await?;
     let service = service(&state)?;
     let mut conn = state.db.acquire().await?;
+    check_totp(&state, &mut conn, session.user_id, &input.code, true).await?;
     let token = session::elevate(&mut conn, service, &session).await?;
     Ok(session_response(&token, service, json!({ "mfa_required": false })))
 }
@@ -184,7 +197,7 @@ pub(crate) async fn verify_recovery(
            SELECT count(*) - 1 AS "remaining!" FROM identity.recovery_codes
            WHERE user_id = $1 AND EXISTS (SELECT 1 FROM used)"#,
         session.user_id,
-        token::hash_token(&normalize_code(&input.code))
+        code_index(&state, &input.code)?
     )
     .fetch_one(&mut *tx)
     .await?;
