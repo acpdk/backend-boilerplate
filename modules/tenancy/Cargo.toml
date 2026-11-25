@@ -15,6 +15,7 @@ utoipa-axum.workspace = true
 kernel.workspace = true
 identity.workspace = true
 axum.workspace = true
+hex.workspace = true
 moka.workspace = true
 serde.workspace = true
 serde_json.workspace = true

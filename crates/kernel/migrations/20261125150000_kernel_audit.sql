@@ -19,7 +19,7 @@ GRANT SELECT, INSERT ON kernel.audit_log TO app;
 
 CREATE FUNCTION kernel.prune_audit_log(retention interval) RETURNS bigint
     LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, kernel AS $$
-    WITH deleted AS (DELETE FROM kernel.audit_log WHERE at < now() - retention RETURNING 1)
+    WITH deleted AS (DELETE FROM kernel.audit_log WHERE at < now() - greatest(retention, interval '30 days') RETURNING 1)
     SELECT count(*) FROM deleted
 $$;
 REVOKE ALL ON FUNCTION kernel.prune_audit_log(interval) FROM PUBLIC;

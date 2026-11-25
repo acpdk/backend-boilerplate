@@ -1,4 +1,11 @@
-use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -16,7 +23,7 @@ const CHANNEL: &str = "kernel_jobs";
 const IDLE_WAIT: Duration = Duration::from_secs(5);
 const LEASE: Duration = Duration::from_secs(300);
 const JOB_TIMEOUT: Duration = Duration::from_secs(240);
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_BACKOFF_SECS: f64 = 3600.0;
 const MAX_ERROR_LEN: usize = 1000;
 
@@ -176,6 +183,7 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
     state.jobs.ensure_schedules(&state.db).await?;
     let slots = Arc::new(Semaphore::new(state.config.job_concurrency));
     let mut tasks = JoinSet::new();
+    let running = Arc::new(Mutex::new(HashSet::new()));
     while !*shutdown.borrow() {
         let claimed = match claim(&state, slots.available_permits()).await {
             Ok(claimed) => claimed,
@@ -188,8 +196,12 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
         for job in claimed {
             if let Ok(permit) = Arc::clone(&slots).acquire_owned().await {
                 let state = state.clone();
+                let running = Arc::clone(&running);
+                let id = job.id;
+                track(&running, id, true);
                 tasks.spawn(async move {
                     execute(&state, job).await;
+                    track(&running, id, false);
                     drop(permit);
                 });
             }
@@ -205,9 +217,29 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
         }
     }
     if timeout(DRAIN_TIMEOUT, async { while tasks.join_next().await.is_some() {} }).await.is_err() {
-        tracing::warn!("job drain timed out");
+        tasks.abort_all();
+        let abandoned: Vec<Uuid> =
+            running.lock().map_or_else(|_| Vec::new(), |ids| ids.iter().copied().collect());
+        tracing::warn!(jobs = abandoned.len(), "job drain timed out, releasing claims");
+        sqlx::query!(
+            "UPDATE kernel.jobs SET state = 'pending', run_at = now(), locked_until = NULL, attempts = greatest(attempts - 1, 0)
+             WHERE id = ANY($1) AND state = 'running'",
+            &abandoned
+        )
+        .execute(&state.db)
+        .await?;
     }
     Ok(())
+}
+
+fn track(running: &Mutex<HashSet<Uuid>>, id: Uuid, active: bool) {
+    if let Ok(mut ids) = running.lock() {
+        if active {
+            ids.insert(id);
+        } else {
+            ids.remove(&id);
+        }
+    }
 }
 
 async fn claim(state: &AppState, limit: usize) -> Result<Vec<Claimed>, sqlx::Error> {
@@ -217,14 +249,32 @@ async fn claim(state: &AppState, limit: usize) -> Result<Vec<Claimed>, sqlx::Err
     let names: Vec<&str> = state.jobs.0.specs.keys().copied().collect();
     sqlx::query_as!(
         Claimed,
-        "WITH due AS (
+        "WITH exhausted AS (
+            UPDATE kernel.jobs SET
+              state = CASE WHEN scheduled THEN 'pending' ELSE 'dead' END,
+              attempts = CASE WHEN scheduled THEN 0 ELSE attempts END,
+              run_at = CASE WHEN scheduled THEN now() + interval '1 hour' ELSE run_at END,
+              payload = CASE WHEN scheduled THEN payload ELSE 'null'::jsonb END,
+              finished_at = CASE WHEN scheduled THEN NULL ELSE now() END,
+              locked_until = NULL,
+              last_error = 'lease expired on the last attempt'
+            WHERE state = 'running' AND locked_until < now() AND attempts >= max_attempts
+        ),
+        pending AS (
             SELECT id FROM kernel.jobs
-            WHERE ((state = 'pending' AND run_at <= now()) OR (state = 'running' AND locked_until < now()))
-              AND name = ANY($3)
+            WHERE state = 'pending' AND run_at <= now() AND name = ANY($3)
             ORDER BY run_at
             LIMIT $1
             FOR UPDATE SKIP LOCKED
-        )
+        ),
+        expired AS (
+            SELECT id FROM kernel.jobs
+            WHERE state = 'running' AND locked_until < now() AND attempts < max_attempts AND name = ANY($3)
+            ORDER BY locked_until
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED
+        ),
+        due AS (SELECT id FROM expired UNION ALL SELECT id FROM pending LIMIT $1)
         UPDATE kernel.jobs AS job
         SET state = 'running', attempts = job.attempts + 1, locked_until = now() + make_interval(secs => $2)
         FROM due WHERE job.id = due.id
@@ -319,7 +369,7 @@ async fn finish(db: &PgPool, id: Uuid, next: NextState) -> Result<(), sqlx::Erro
              run_at = now() + make_interval(secs => $3),
              attempts = CASE WHEN $4 THEN 0 ELSE attempts END,
              last_error = $5,
-             payload = CASE WHEN $2 = 'done' THEN 'null'::jsonb ELSE payload END,
+             payload = CASE WHEN $2 IN ('done', 'dead') THEN 'null'::jsonb ELSE payload END,
              locked_until = NULL,
              finished_at = CASE WHEN $2 IN ('done', 'dead') THEN now() END
          WHERE id = $1",

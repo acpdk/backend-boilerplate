@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy.requests SET status = $2, detail = $3, completed_at = now() WHERE id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c2654dd72813ceacc5cc664b9e86b752d02b10f75ae95c3649839178a2cee201"
+}

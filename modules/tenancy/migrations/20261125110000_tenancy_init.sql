@@ -27,6 +27,7 @@ CREATE TABLE tenancy.memberships (
     PRIMARY KEY (org_id, user_id)
 );
 CREATE INDEX memberships_user ON tenancy.memberships (user_id);
+CREATE INDEX memberships_role ON tenancy.memberships (role_id);
 
 CREATE TABLE tenancy.invitations (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -53,6 +54,9 @@ CREATE TABLE tenancy.api_keys (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX api_keys_org ON tenancy.api_keys (org_id);
+CREATE INDEX api_keys_creator ON tenancy.api_keys (created_by);
+CREATE INDEX invitations_role ON tenancy.invitations (role_id);
+CREATE INDEX invitations_inviter ON tenancy.invitations (invited_by);
 
 ALTER TABLE tenancy.organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tenancy.roles ENABLE ROW LEVEL SECURITY;

@@ -10,14 +10,16 @@ use axum::{
     BoxError, Router,
     error_handling::HandleErrorLayer,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, MatchedPath, Request, State},
-    http::{HeaderName, HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderName, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use std::sync::Arc;
 
-use tower::{ServiceBuilder, load_shed::error::Overloaded, timeout::error::Elapsed};
+use tower::{
+    ServiceBuilder, limit::GlobalConcurrencyLimitLayer, load_shed::error::Overloaded, timeout::error::Elapsed,
+};
 use tower_http::{
     catch_panic::CatchPanicLayer,
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
@@ -157,7 +159,7 @@ pub fn router(state: AppState, modules: &[Box<dyn Module>]) -> Router {
         .layer(middleware::from_fn(record_metrics))
         .layer(HandleErrorLayer::new(overload_response))
         .load_shed()
-        .concurrency_limit(config.concurrency_limit)
+        .layer(GlobalConcurrencyLimitLayer::new(config.concurrency_limit))
         .timeout(config.request_timeout)
         .layer(DefaultBodyLimit::max(config.body_limit))
         .layer(header_layer(header::CACHE_CONTROL, "no-store"))
@@ -214,7 +216,16 @@ fn is_cross_site_with_cookies(request: &Request, public_origin: &str) -> bool {
 
 async fn record_metrics(request: Request, next: Next) -> Response {
     let started = Instant::now();
-    let method = request.method().to_string();
+    let method = match *request.method() {
+        Method::GET => "GET",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::PATCH => "PATCH",
+        Method::DELETE => "DELETE",
+        Method::HEAD => "HEAD",
+        Method::OPTIONS => "OPTIONS",
+        _ => "other",
+    };
     let route = request
         .extensions()
         .get::<MatchedPath>()

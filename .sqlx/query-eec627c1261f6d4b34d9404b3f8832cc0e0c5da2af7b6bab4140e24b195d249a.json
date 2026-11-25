@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM kernel.rate_limits WHERE window_start < now() - interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "eec627c1261f6d4b34d9404b3f8832cc0e0c5da2af7b6bab4140e24b195d249a"
+}

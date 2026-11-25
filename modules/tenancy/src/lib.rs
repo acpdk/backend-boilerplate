@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use identity::UserRegistered;
 use kernel::{
-    AppState, Env, Event, JobSpec, Module, Permission, Services, StartupError, Trigger, privacy::PersonalData,
+    AppState, Broadcast, Env, Event, JobSpec, Module, Permission, Services, StartupError, Trigger,
+    privacy::PersonalData,
 };
 use sqlx::migrate::Migrator;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -38,7 +39,11 @@ impl Module for Tenancy {
     }
 
     fn init(&self, env: &Env, services: &mut Services) -> Result<(), StartupError> {
-        services.insert(Arc::new(member::Service::from_env(env)?));
+        let broadcast = services.get::<Broadcast>().cloned().unwrap_or_default();
+        let service = Arc::new(member::Service::from_env(env, broadcast.clone())?);
+        let local = Arc::clone(&service);
+        broadcast.subscribe("tenancy", move |key| local.evict(key, false));
+        services.insert(service);
         Ok(())
     }
 

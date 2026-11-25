@@ -16,20 +16,25 @@
 
 ```sh
 sudo deploy/host/bootstrap.sh
-cloudflared tunnel create backend
-deploy/secrets.sh
+mkdir -p ~/.cloudflared
+cf="docker run --rm -it --user $(id -u):$(id -g) -e HOME=/cf -v $HOME/.cloudflared:/cf/.cloudflared cloudflare/cloudflared:2026.11.2"
+$cf tunnel login
+$cf tunnel create backend
 cp ~/.cloudflared/<tunnel-id>.json deploy/secrets/cloudflared_credentials.json
+deploy/secrets.sh
 cp deploy/.env.example deploy/.env
 docker compose -f deploy/compose.yaml --env-file deploy/.env build postgres
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --wait
 ```
 
-Before `up`:
+Before `secrets.sh` and `up`:
 
-- Put the provider keys in `deploy/secrets/` (`resend_api_key`, `resend_webhook_secret`, `paddle_api_key`, `paddle_webhook_secret`, `r2_access_key_id`, `r2_secret_access_key`).
+- Put the provider keys in `deploy/secrets/` (`resend_api_key`, `resend_webhook_secret`, `paddle_api_key`, `paddle_webhook_secret`, `r2_access_key_id`, `r2_secret_access_key`). `secrets.sh` fails while any is missing and makes them readable by the containers.
 - Edit `deploy/cloudflared/config.yaml` and `deploy/plans.toml`.
 - Size `deploy/postgres/postgresql.conf` to the VPS memory.
 - Copy `master_key`, `blind_index_key` and `backup_encryption_key` to offline storage.
+
+After `up`, check that `ssh` through the tunnel works, then run `sudo systemctl enable --now nftables`. The firewall only accepts SSH from the tunnel, so enabling it earlier can lock you out.
 
 ## Releases
 
@@ -44,6 +49,7 @@ Add to the host crontab:
 
 ```cron
 17 3 1 * * cd /opt/backend && docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm --no-deps -e RESTORE_CHECK_SQL="SELECT count(*) FROM identity.users" backup restore-check.sh >> /var/log/restore-check.log 2>&1
+47 3 1 * * cd /opt/backend && docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm --no-deps -e RESTORE_CHECK_DATABASE=vault -e RESTORE_MAX_AGE_HOURS=0 -e RESTORE_CHECK_SQL="SELECT count(*) FROM vault.data_keys" vault-backup restore-check.sh >> /var/log/restore-check.log 2>&1
 ```
 
 Watch `/metrics` on the internal network: `http_request_duration_seconds`, `jobs_total{outcome="error"}` and `audit_events_total`.

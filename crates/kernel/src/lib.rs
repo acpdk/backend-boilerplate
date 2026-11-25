@@ -1,4 +1,5 @@
 pub mod audit;
+mod broadcast;
 mod config;
 pub mod db;
 mod error;
@@ -20,10 +21,11 @@ pub mod testing;
 pub mod token;
 mod vault;
 
+pub use broadcast::Broadcast;
 pub use config::{Config, ConfigError, Env, Environment, Network};
 pub use error::{AppError, Problem, StartupError};
 pub use jobs::{Event, JobSpec, Jobs, Trigger, run_due_jobs, run_worker};
-pub use limit::RateLimiter;
+pub use limit::{RateLimiter, SharedLimiter};
 pub use module::{Kernel, Module};
 pub use outbound::Outbound;
 pub use rbac::{Permission, PermissionSet, Permissions};

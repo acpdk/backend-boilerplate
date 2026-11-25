@@ -6,7 +6,7 @@ mod exports;
 use std::{sync::Arc, time::Duration};
 
 use kernel::{
-    AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger, db,
+    AppError, AppState, Env, Event, JobSpec, Module, Services, StartupError, Trigger, db,
     mail::{Message, queue_mail},
     privacy::{DataFuture, Declaration, PersonalData, Subject},
 };
@@ -125,12 +125,37 @@ impl Module for Privacy {
             JobSpec::new(BUILD_EXPORT_JOB, Trigger::Manual, exports::build),
             JobSpec::new(ERASE_JOB, Trigger::Manual, erasure::execute),
             JobSpec::new("privacy.expire_exports", Trigger::Every(Duration::from_hours(1)), expire_exports),
+            JobSpec::new("privacy.resume_erasures", Trigger::Every(Duration::from_hours(1)), resume_erasures),
+            JobSpec::new("privacy.org_deleted", Trigger::Event(tenancy::OrgDeleted::NAME), org_deleted),
         ]
     }
 
     fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {
         Some(Arc::new(PrivacyData))
     }
+}
+
+async fn resume_erasures(state: AppState, (): ()) -> Result<(), AppError> {
+    let stalled = sqlx::query!(
+        r#"SELECT id AS "id!", user_id AS "user_id!" FROM privacy.stalled_erasures($1)"#,
+        ERASE_JOB
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut conn = state.db.acquire().await?;
+    for request in stalled {
+        tracing::warn!(request = %request.id, "resuming stalled erasure");
+        let job = erasure::Erase { request_id: request.id, user_id: request.user_id };
+        state.jobs.enqueue(&mut conn, ERASE_JOB, &job).await?;
+    }
+    Ok(())
+}
+
+async fn org_deleted(state: AppState, event: tenancy::OrgDeleted) -> Result<(), AppError> {
+    let mut tx = db::tenant_tx(&state.db, event.org_id).await?;
+    sqlx::query!("DELETE FROM privacy.requests WHERE org_id = $1", event.org_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn expire_exports(state: AppState, (): ()) -> Result<(), AppError> {

@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
 };
 use kernel::{
-    AppError, AppState, Module, Permission,
+    AppError, AppState, Event, JobSpec, Module, Permission, Trigger,
     audit::{self, Entry},
     db,
     http::Json,
@@ -14,7 +14,7 @@ use kernel::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::migrate::Migrator;
-use tenancy::Member;
+use tenancy::{Member, OrgDeleted};
 use time::OffsetDateTime;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
@@ -46,9 +46,20 @@ impl Module for Notes {
         OpenApiRouter::new().routes(routes!(list, create)).routes(routes!(delete))
     }
 
+    fn jobs(&self) -> Vec<JobSpec> {
+        vec![JobSpec::new("notes.org_deleted", Trigger::Event(OrgDeleted::NAME), org_deleted)]
+    }
+
     fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {
         Some(Arc::new(NotesData))
     }
+}
+
+async fn org_deleted(state: AppState, event: OrgDeleted) -> Result<(), AppError> {
+    let mut tx = db::tenant_tx(&state.db, event.org_id).await?;
+    sqlx::query!("DELETE FROM notes.notes WHERE org_id = $1", event.org_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

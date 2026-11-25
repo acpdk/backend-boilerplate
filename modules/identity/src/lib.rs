@@ -14,7 +14,8 @@ mod session;
 use std::{sync::Arc, time::Duration};
 
 use kernel::{
-    AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger, privacy::PersonalData,
+    AppError, AppState, Broadcast, Env, JobSpec, Module, Services, StartupError, Trigger,
+    privacy::PersonalData,
 };
 use sqlx::migrate::Migrator;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -34,7 +35,11 @@ impl Module for Identity {
     }
 
     fn init(&self, env: &Env, services: &mut Services) -> Result<(), StartupError> {
-        services.insert(Arc::new(service::Service::from_env(env)?));
+        let broadcast = services.get::<Broadcast>().cloned().unwrap_or_default();
+        let service = Arc::new(service::Service::from_env(env, broadcast.clone())?);
+        let local = Arc::clone(&service);
+        broadcast.subscribe("identity", move |key| local.evict(key));
+        services.insert(service);
         Ok(())
     }
 
@@ -80,7 +85,11 @@ impl Module for Identity {
     }
 
     fn jobs(&self) -> Vec<JobSpec> {
-        vec![JobSpec::new("identity.prune", Trigger::Every(Duration::from_secs(3600)), prune)]
+        vec![
+            JobSpec::new("identity.prune", Trigger::Every(Duration::from_secs(3600)), prune),
+            JobSpec::new(account::SEND_RESET_JOB, Trigger::Manual, account::send_reset),
+            JobSpec::new(magic::SEND_JOB, Trigger::Manual, magic::send_link),
+        ]
     }
 }
 

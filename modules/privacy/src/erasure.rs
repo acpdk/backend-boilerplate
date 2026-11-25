@@ -17,8 +17,8 @@ use crate::{ERASE_JOB, emails::Email, notify, service};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Erase {
-    request_id: Uuid,
-    user_id: Uuid,
+    pub request_id: Uuid,
+    pub user_id: Uuid,
 }
 
 async fn check(state: &AppState, subject: Subject) -> Result<(), AppError> {
@@ -118,7 +118,7 @@ async fn finish(
 ) -> Result<(), AppError> {
     let mut tx = db::user_tx(&state.db, input.user_id).await?;
     sqlx::query!(
-        "UPDATE privacy.requests SET status = $2, detail = $3, completed_at = now() WHERE id = $1",
+        "UPDATE privacy.requests SET status = $2, detail = $3, completed_at = now() WHERE id = $1 AND status = 'pending'",
         input.request_id,
         status,
         detail
@@ -132,18 +132,22 @@ async fn finish(
 pub(crate) async fn execute(state: AppState, input: Erase) -> Result<(), AppError> {
     let mut tx = db::user_tx(&state.db, input.user_id).await?;
     let due = sqlx::query_scalar!(
-        r#"SELECT due_at <= now() AS "due!" FROM privacy.requests WHERE id = $1 AND status = 'scheduled'"#,
+        r#"SELECT due_at <= now() AS "due!" FROM privacy.requests
+           WHERE id = $1 AND kind = 'erasure' AND status IN ('scheduled', 'pending') FOR UPDATE"#,
         input.request_id
     )
     .fetch_optional(&mut *tx)
     .await?;
-    let recipient = identity::find_user(&state, &mut tx, input.user_id).await?;
-    tx.commit().await?;
     match due {
         None => return Ok(()),
         Some(false) => return Err(AppError::internal("erasure is not due yet")),
         Some(true) => {}
     }
+    sqlx::query!("UPDATE privacy.requests SET status = 'pending' WHERE id = $1", input.request_id)
+        .execute(&mut *tx)
+        .await?;
+    let recipient = identity::find_user(&state, &mut tx, input.user_id).await?;
+    tx.commit().await?;
     let subject = Subject::User(input.user_id);
     if let Err(error) = check(&state, subject).await {
         finish(&state, &input, "failed", Some(error.to_string())).await?;

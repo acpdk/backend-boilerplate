@@ -30,6 +30,7 @@ use crate::{
 const SIGNUP_COOKIE: &str = "__Host-signup";
 const SIGNUP_MAX_AGE: u64 = 86_400;
 
+pub(crate) const SEND_RESET_JOB: &str = "identity.send_reset";
 const VERIFY_EMAIL: &str = "verify_email";
 const RESET_PASSWORD: &str = "reset_password";
 const VERIFY_TTL_SECS: f64 = 86_400.0;
@@ -69,9 +70,6 @@ async fn issue_token(
     binding: Option<&str>,
     ttl_secs: f64,
 ) -> Result<String, AppError> {
-    sqlx::query!("DELETE FROM identity.tokens WHERE user_id = $1 AND purpose = $2", user_id, purpose)
-        .execute(&mut *conn)
-        .await?;
     let token = token::random_token();
     sqlx::query!(
         "INSERT INTO identity.tokens (token_hash, user_id, purpose, binding, expires_at)
@@ -88,14 +86,50 @@ async fn issue_token(
 }
 
 async fn consume_token(conn: &mut PgConnection, token: &str, purpose: &str) -> Result<Uuid, AppError> {
-    sqlx::query_scalar!(
+    let user_id = sqlx::query_scalar!(
         "DELETE FROM identity.tokens WHERE token_hash = $1 AND purpose = $2 AND expires_at > now() RETURNING user_id",
         token::hash_token(token),
         purpose
     )
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(|| AppError::Invalid("invalid or expired token".into()))
+    .ok_or_else(|| AppError::Invalid("invalid or expired token".into()))?;
+    revoke_tokens(conn, user_id, purpose).await?;
+    Ok(user_id)
+}
+
+pub(crate) async fn revoke_tokens(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    purpose: &str,
+) -> Result<(), AppError> {
+    sqlx::query!("DELETE FROM identity.tokens WHERE user_id = $1 AND purpose = $2", user_id, purpose)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct ResetRequest {
+    email: String,
+}
+
+pub(crate) async fn send_reset(state: AppState, input: ResetRequest) -> Result<(), AppError> {
+    let service = service(&state)?;
+    let mut tx = state.db.begin().await?;
+    let user = sqlx::query!(
+        "SELECT id, locale FROM identity.users WHERE email_index = $1",
+        profile::email_index(&state, &input.email)?
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(user) = user {
+        let token = issue_token(&mut tx, user.id, RESET_PASSWORD, None, RESET_TTL_SECS).await?;
+        let link = service.link("reset-password", &token);
+        send(&state, &mut tx, &input.email, &user.locale, &Email::ResetPassword { link }).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub(crate) async fn send(
@@ -186,7 +220,7 @@ pub(crate) async fn signup(
     let hash = service.hasher.hash(input.password).await?;
     let new_id = Uuid::now_v7();
     let binding = token::random_token();
-    let notify = service.mail_allowed(&email);
+    let notify = service.mail_allowed(&state, &email, &ClientIp(ip).bucket()).await?;
     let sealed = profile::seal(&state, new_id, &email, &name).await?;
     let mut tx = state.db.begin().await?;
     let created = sqlx::query_scalar!(
@@ -253,6 +287,7 @@ pub(crate) async fn verify_email(
     .await?
     .ok_or_else(|| AppError::Invalid("invalid or expired token".into()))?;
     let user_id = claimed.user_id;
+    revoke_tokens(&mut tx, user_id, VERIFY_EMAIL).await?;
     sqlx::query!(
         "UPDATE identity.users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
         user_id
@@ -288,10 +323,11 @@ pub(crate) async fn login(
     service.guard(&service.login_limit, &ip.bucket(), &headers, ip.0).await?;
     let email = normalize_email(&input.email).unwrap_or_default();
     let local = format!("{email}|{}", ip.bucket());
-    if service.login_failures.exceeded(&local) {
+    if service.login_failures.record(&state, &local).await? > service.login_failures.limit() {
         return Err(AppError::RateLimited { retry_after_secs: 900 });
     }
-    if service.account_failures.exceeded(&email) {
+    let total = service.account_failures.record(&state, &email).await?;
+    if service.turnstile.is_some() && total > service.account_failures.limit() {
         service.challenge(&headers, ip.0).await?;
     }
     let account = sqlx::query!(
@@ -318,8 +354,6 @@ pub(crate) async fn login(
                 };
                 audit::record(&mut conn, entry).await?;
             }
-            let _ = service.login_failures.record(&local);
-            let total = service.account_failures.record(&email);
             if let Some(locked) = other.filter(|_| total == service.account_failures.limit()) {
                 let mut conn = state.db.acquire().await?;
                 let link = service.page("reset-password");
@@ -328,11 +362,11 @@ pub(crate) async fn login(
             return Err(AppError::Unauthenticated);
         }
     };
-    service.login_failures.reset(&local);
+    service.login_failures.reset(&state, &local).await?;
     let mut tx = state.db.begin().await?;
     if !account.verified {
         let binding = token::random_token();
-        if service.mail_allowed(&email) {
+        if service.mail_allowed(&state, &email, &ip.bucket()).await? {
             let token =
                 issue_token(&mut tx, account.id, VERIFY_EMAIL, Some(&binding), VERIFY_TTL_SECS).await?;
             let link = service.link("verify-email", &token);
@@ -367,7 +401,7 @@ pub(crate) async fn reauthenticate(
     Json(input): Json<PasswordInput>,
 ) -> Result<StatusCode, AppError> {
     let service = service(&state)?;
-    service.mfa_attempts.hit(&session.user_id.to_string())?;
+    service.mfa_attempts.hit(&state, &session.user_id.to_string()).await?;
     let hash = sqlx::query_scalar!("SELECT hash FROM identity.passwords WHERE user_id = $1", session.user_id)
         .fetch_optional(&state.db)
         .await?;
@@ -395,20 +429,10 @@ pub(crate) async fn forgot_password(
     let service = service(&state)?;
     service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
-    let mut tx = state.db.begin().await?;
-    if let Some(user) = sqlx::query!(
-        "SELECT id, locale FROM identity.users WHERE email_index = $1",
-        profile::email_index(&state, &email)?
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .filter(|_| service.mail_allowed(&email))
-    {
-        let token = issue_token(&mut tx, user.id, RESET_PASSWORD, None, RESET_TTL_SECS).await?;
-        let link = service.link("reset-password", &token);
-        send(&state, &mut tx, &email, &user.locale, &Email::ResetPassword { link }).await?;
+    if service.mail_allowed(&state, &email, &ClientIp(ip).bucket()).await? {
+        let mut conn = state.db.acquire().await?;
+        state.jobs.enqueue(&mut conn, SEND_RESET_JOB, &ResetRequest { email }).await?;
     }
-    tx.commit().await?;
     Ok(StatusCode::ACCEPTED)
 }
 

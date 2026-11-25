@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -24,6 +30,7 @@ pub struct Vault {
     kek: Aes256Gcm,
     blind_key: [u8; 32],
     keys: Cache<Uuid, Arc<Aes256Gcm>>,
+    shreds: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for Vault {
@@ -61,7 +68,7 @@ impl Vault {
         let kek =
             Aes256Gcm::new_from_slice(master_key).map_err(|_| ConfigError::Invalid("APP_MASTER_KEY"))?;
         let keys = Cache::builder().time_to_live(Duration::from_secs(300)).max_capacity(100_000).build();
-        Ok(Self { db, kek, blind_key, keys })
+        Ok(Self { db, kek, blind_key, keys, shreds: Arc::default() })
     }
 
     #[must_use]
@@ -120,7 +127,7 @@ impl Vault {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        self.keys.invalidate(&subject);
+        self.evict(Some(subject));
         Ok(())
     }
 
@@ -133,11 +140,8 @@ impl Vault {
         while !*shutdown.borrow() {
             tokio::select! {
                 notification = listener.try_recv() => match notification? {
-                    Some(notification) => match Uuid::try_parse(notification.payload()) {
-                        Ok(subject) => self.keys.invalidate(&subject),
-                        Err(_) => self.keys.invalidate_all(),
-                    },
-                    None => self.keys.invalidate_all(),
+                    Some(notification) => self.evict(Uuid::try_parse(notification.payload()).ok()),
+                    None => self.evict(None),
                 },
                 _ = shutdown.changed() => {}
             }
@@ -145,10 +149,19 @@ impl Vault {
         Ok(())
     }
 
+    fn evict(&self, subject: Option<Uuid>) {
+        self.shreds.fetch_add(1, Ordering::SeqCst);
+        match subject {
+            Some(subject) => self.keys.invalidate(&subject),
+            None => self.keys.invalidate_all(),
+        }
+    }
+
     async fn key(&self, subject: Uuid, create: bool) -> Result<Option<Arc<Aes256Gcm>>, AppError> {
         if let Some(key) = self.keys.get(&subject) {
             return Ok(Some(key));
         }
+        let generation = self.shreds.load(Ordering::SeqCst);
         let mut wrapped =
             sqlx::query_scalar!("SELECT wrapped_key FROM vault.data_keys WHERE subject_id = $1", subject)
                 .fetch_optional(&self.db)
@@ -168,7 +181,14 @@ impl Vault {
                     .fetch_optional(&self.db)
                     .await?;
         }
-        wrapped.map(|wrapped| self.unwrap_key(subject, &wrapped)).transpose()
+        let Some(wrapped) = wrapped else {
+            return Ok(None);
+        };
+        let key = self.unwrap_key(subject, &wrapped)?;
+        if self.shreds.load(Ordering::SeqCst) != generation {
+            self.keys.invalidate(&subject);
+        }
+        Ok(Some(key))
     }
 
     fn unwrap_key(&self, subject: Uuid, wrapped: &[u8]) -> Result<Arc<Aes256Gcm>, AppError> {

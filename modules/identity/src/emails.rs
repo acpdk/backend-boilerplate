@@ -74,7 +74,7 @@ impl Email {
                 "Many failed sign-in attempts",
                 "Someone is trying to sign in to your account",
                 &[
-                    "For the next 15 minutes, signing in needs an extra check. If this was not you, reset your password.",
+                    "There were many failed sign-in attempts on your account. If this was not you, reset your password.",
                 ],
                 Some(("Reset password", link)),
             ),
@@ -186,7 +186,7 @@ impl Email {
                 "Muchos intentos fallidos de inicio de sesión",
                 "Alguien intenta entrar en tu cuenta",
                 &[
-                    "Durante los próximos 15 minutos, iniciar sesión requiere una comprobación adicional. Si no fuiste tú, restablece tu contraseña.",
+                    "Ha habido muchos intentos fallidos de iniciar sesión en tu cuenta. Si no fuiste tú, restablece tu contraseña.",
                 ],
                 Some(("Restablecer contraseña", link)),
             ),

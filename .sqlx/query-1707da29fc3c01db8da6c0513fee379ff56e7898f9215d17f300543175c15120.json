@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenancy.api_keys k SET last_used_at = now()\n         FROM tenancy.memberships m JOIN tenancy.roles r ON r.id = m.role_id\n         WHERE k.token_hash = $1 AND k.org_id = $2 AND (k.expires_at IS NULL OR k.expires_at > now())\n           AND m.org_id = k.org_id AND m.user_id = k.created_by\n         RETURNING k.id, k.permissions, r.builtin, r.permissions AS held",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenancy.api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "permissions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tenancy.api_keys",
+            "name": "permissions"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "builtin",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenancy.roles",
+            "name": "builtin"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "held",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tenancy.roles",
+            "name": "permissions"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "1707da29fc3c01db8da6c0513fee379ff56e7898f9215d17f300543175c15120"
+}

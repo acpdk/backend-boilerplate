@@ -100,7 +100,7 @@ pub(crate) async fn elevate(
     )
     .execute(conn)
     .await?;
-    service.sessions.invalidate(&session.token_hash);
+    service.forget_session(&session.token_hash);
     Ok(token)
 }
 
@@ -112,7 +112,7 @@ pub(crate) async fn refresh_authentication(
     sqlx::query!("UPDATE identity.sessions SET authenticated_at = now() WHERE id = $1", session.session_id)
         .execute(conn)
         .await?;
-    service.sessions.invalidate(&session.token_hash);
+    service.forget_session(&session.token_hash);
     Ok(())
 }
 
@@ -130,7 +130,7 @@ pub(crate) async fn revoke_all(
     .fetch_all(conn)
     .await?;
     for hash in hashes {
-        service.sessions.invalidate(&hash);
+        service.forget_session(&hash);
     }
     Ok(())
 }
@@ -234,7 +234,7 @@ pub(crate) async fn logout(
     )
     .await?;
     tx.commit().await?;
-    service(&state)?.sessions.invalidate(&session.token_hash);
+    service(&state)?.forget_session(&session.token_hash);
     Ok((StatusCode::NO_CONTENT, cookies::set(COOKIE, "", 0)).into_response())
 }
 
@@ -289,7 +289,7 @@ pub(crate) async fn revoke(
         ..Entry::default()
     };
     audit::record(&mut conn, entry).await?;
-    service(&state)?.sessions.invalidate(&hash);
+    service(&state)?.forget_session(&hash);
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM tenancy.organizations WHERE id = $1) AS \"exists!\"",
+  "query": "SELECT due_at <= now() AS \"due!\" FROM privacy.requests\n           WHERE id = $1 AND kind = 'erasure' AND status IN ('scheduled', 'pending') FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "exists!",
+        "name": "due!",
         "type_info": "Bool",
         "origin": "Expression"
       }
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "bfcf60ab8f1df5020aa76ca26e46fb17e2aa0d4762831e52f5b86356ebc6ec05"
+  "hash": "f7277e3c76ede411676a91972fb4c1e9297a4f7abb1869b1e7651dc4056fd1f3"
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE kernel.jobs SET state = 'pending', run_at = now(), locked_until = NULL, attempts = greatest(attempts - 1, 0)\n             WHERE id = ANY($1) AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b1e69ad992947894e31e115b40f3f0ad22570898ebde045e3a3fcbec11e49080"
+}

@@ -3,7 +3,9 @@ use std::{sync::Arc, time::Duration};
 use std::net::IpAddr;
 
 use axum::http::{HeaderMap, Method};
-use kernel::{AppError, AppState, Env, Outbound, RateLimiter, Secret, StartupError};
+use kernel::{
+    AppError, AppState, Broadcast, Env, Outbound, RateLimiter, Secret, SharedLimiter, StartupError,
+};
 use moka::sync::Cache;
 use serde_json::{Value, json};
 use url::Url;
@@ -49,16 +51,18 @@ pub(crate) struct Service {
     pub sessions: Cache<Vec<u8>, SessionUser>,
     pub signup_limit: RateLimiter,
     pub login_limit: RateLimiter,
-    pub login_failures: RateLimiter,
-    pub mail_limit: RateLimiter,
-    pub account_failures: RateLimiter,
-    pub mfa_attempts: RateLimiter,
+    pub login_failures: SharedLimiter,
+    pub account_failures: SharedLimiter,
+    pub mfa_attempts: SharedLimiter,
+    mail_local: SharedLimiter,
+    mail_global: SharedLimiter,
     pub turnstile: Option<Turnstile>,
     pub providers: Vec<Provider>,
+    broadcast: Broadcast,
 }
 
 impl Service {
-    pub fn from_env(env: &Env) -> Result<Self, StartupError> {
+    pub fn from_env(env: &Env, broadcast: Broadcast) -> Result<Self, StartupError> {
         let origin: String = env.required("APP_PUBLIC_ORIGIN")?;
         let origin_url =
             Url::parse(&origin).map_err(|_| kernel::ConfigError::Invalid("APP_PUBLIC_ORIGIN"))?;
@@ -96,15 +100,17 @@ impl Service {
                 .build(),
             signup_limit: RateLimiter::new(10, minutes(60)),
             login_limit: RateLimiter::new(30, minutes(5)),
-            login_failures: RateLimiter::new(10, minutes(15)),
-            mail_limit: RateLimiter::new(5, minutes(60)),
-            account_failures: RateLimiter::new(50, minutes(15)),
-            mfa_attempts: RateLimiter::new(5, minutes(5)),
+            login_failures: SharedLimiter::new("login", 10, minutes(15)),
+            account_failures: SharedLimiter::new("account", 50, minutes(15)),
+            mfa_attempts: SharedLimiter::new("mfa", 5, minutes(5)),
+            mail_local: SharedLimiter::new("mail", 5, minutes(60)),
+            mail_global: SharedLimiter::new("mail_global", 20, minutes(60)),
             turnstile: env
                 .secret("IDENTITY_TURNSTILE_SECRET")?
                 .map(|secret| Outbound::new(&[TURNSTILE_HOST]).map(|outbound| Turnstile { secret, outbound }))
                 .transpose()?,
             providers: Provider::all_from_env(env)?,
+            broadcast,
         })
     }
 
@@ -125,8 +131,30 @@ impl Service {
         Ok(())
     }
 
-    pub fn mail_allowed(&self, email: &str) -> bool {
-        self.mail_limit.record(email) <= self.mail_limit.limit()
+    pub async fn mail_allowed(&self, state: &AppState, email: &str, bucket: &str) -> Result<bool, AppError> {
+        let local = self.mail_local.record(state, &format!("{email}|{bucket}")).await?;
+        if local > self.mail_local.limit() {
+            return Ok(false);
+        }
+        Ok(self.mail_global.record(state, email).await? <= self.mail_global.limit())
+    }
+
+    pub fn forget_session(&self, hash: &[u8]) {
+        let key = hex::encode(hash);
+        self.evict(Some(&key));
+        self.broadcast.send("identity", &key);
+    }
+
+    pub fn forget_sessions(&self) {
+        self.evict(None);
+        self.broadcast.send("identity", "*");
+    }
+
+    pub fn evict(&self, key: Option<&str>) {
+        match key.and_then(|key| hex::decode(key).ok()) {
+            Some(hash) => self.sessions.invalidate(&hash),
+            None => self.sessions.invalidate_all(),
+        }
     }
 
     pub async fn challenge(&self, headers: &HeaderMap, ip: IpAddr) -> Result<(), AppError> {

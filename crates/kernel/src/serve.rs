@@ -11,8 +11,8 @@ use tokio::{
 use sqlx::PgPool;
 
 use crate::{
-    AppState, Config, Env, Jobs, Module, Permissions, Services, StartupError, Vault, db, http, jobs, mail,
-    privacy::PersonalDataRegistry, telemetry,
+    AppState, Broadcast, Config, Env, Jobs, Module, Permissions, Services, StartupError, Vault, db, http,
+    jobs, mail, privacy::PersonalDataRegistry, telemetry,
 };
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
@@ -41,6 +41,9 @@ pub fn assemble(
     services.insert(PersonalDataRegistry(Arc::new(
         modules.iter().filter_map(|module| module.personal_data()).collect(),
     )));
+    if services.get::<Broadcast>().is_none() {
+        services.insert(Broadcast::default());
+    }
     for module in modules {
         module.init(env, &mut services)?;
     }
@@ -75,6 +78,9 @@ pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Re
 
     let shreds = state.vault().map_err(|_| StartupError::MissingService("vault"))?.clone();
     let mut shreds = tokio::spawn(shreds.watch_shreds(stopped.clone()));
+    let broadcast =
+        state.service::<Broadcast>().map_err(|_| StartupError::MissingService("broadcast"))?.clone();
+    let mut broadcast = tokio::spawn(broadcast.run(state.db.clone(), stopped.clone()));
     let mut worker = tokio::spawn(jobs::run_worker(state, stopped));
     let mut servers = tokio::spawn(async move { tokio::try_join!(http_server, metrics_server) });
 
@@ -83,12 +89,14 @@ pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Re
         result = &mut worker => Some(format!("job worker stopped: {result:?}")),
         result = &mut servers => Some(format!("server stopped: {result:?}")),
         result = &mut shreds => Some(format!("vault key watcher stopped: {result:?}")),
+        result = &mut broadcast => Some(format!("cache broadcast stopped: {result:?}")),
     };
     let _ = stop.send(true);
     if let Some(reason) = failure {
         worker.abort();
         servers.abort();
         shreds.abort();
+        broadcast.abort();
         return Err(StartupError::Stopped(reason));
     }
     tracing::info!("shutting down");

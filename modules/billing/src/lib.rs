@@ -7,8 +7,8 @@ mod sync;
 use std::{fs, sync::Arc, time::Duration};
 
 use kernel::{
-    AppError, AppState, ConfigError, Env, Event, JobSpec, Module, Outbound, Permission, Secret, Services,
-    StartupError, Trigger, db,
+    AppError, AppState, Broadcast, ConfigError, Env, Event, JobSpec, Module, Outbound, Permission, Secret,
+    Services, StartupError, Trigger, db,
 };
 use moka::sync::Cache;
 use sqlx::migrate::Migrator;
@@ -33,10 +33,11 @@ pub(crate) struct Service {
     paddle: Option<paddle::Paddle>,
     webhook_secret: Option<Secret>,
     cache: Cache<Uuid, Entitlements>,
+    broadcast: Broadcast,
 }
 
 impl Service {
-    fn from_env(env: &Env) -> Result<Self, StartupError> {
+    fn from_env(env: &Env, broadcast: Broadcast) -> Result<Self, StartupError> {
         let plans = if let Some(inline) = env.optional::<String>("BILLING_PLANS")? {
             inline
         } else {
@@ -68,11 +69,19 @@ impl Service {
             .time_to_live(Duration::from_secs(seconds.max(1)))
             .max_capacity(if seconds == 0 { 0 } else { 100_000 })
             .build();
-        Ok(Self { catalog, paddle, webhook_secret, cache })
+        Ok(Self { catalog, paddle, webhook_secret, cache, broadcast })
     }
 
     pub(crate) fn forget(&self, org_id: Uuid) {
         self.cache.invalidate(&org_id);
+        self.broadcast.send("billing", &org_id.to_string());
+    }
+
+    fn evict(&self, key: Option<&str>) {
+        match key.and_then(|key| key.parse::<Uuid>().ok()) {
+            Some(org_id) => self.cache.invalidate(&org_id),
+            None => self.cache.invalidate_all(),
+        }
     }
 }
 
@@ -109,7 +118,11 @@ impl Module for Billing {
     }
 
     fn init(&self, env: &Env, services: &mut Services) -> Result<(), StartupError> {
-        services.insert(Arc::new(Service::from_env(env)?));
+        let broadcast = services.get::<Broadcast>().cloned().unwrap_or_default();
+        let service = Arc::new(Service::from_env(env, broadcast.clone())?);
+        let local = Arc::clone(&service);
+        broadcast.subscribe("billing", move |key| local.evict(key));
+        services.insert(service);
         Ok(())
     }
 

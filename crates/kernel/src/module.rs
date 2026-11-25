@@ -56,6 +56,11 @@ impl Module for Kernel {
         vec![
             JobSpec::new("kernel.prune_jobs", Trigger::Every(Duration::from_secs(3600)), prune_jobs),
             JobSpec::new(mail::SEND_MAIL_JOB, Trigger::Manual, mail::send_mail),
+            JobSpec::new(
+                "kernel.prune_rate_limits",
+                Trigger::Every(Duration::from_secs(3600)),
+                prune_rate_limits,
+            ),
             JobSpec::new("kernel.prune_audit_log", Trigger::Every(Duration::from_hours(24)), prune_audit_log),
         ]
     }
@@ -65,6 +70,13 @@ async fn prune_audit_log(state: AppState, (): ()) -> Result<(), crate::AppError>
     let days = f64::from(state.config.audit_retention_days);
     sqlx::query!("SELECT kernel.prune_audit_log(make_interval(days => $1::float8::int))", days)
         .fetch_one(&state.db)
+        .await?;
+    Ok(())
+}
+
+async fn prune_rate_limits(state: AppState, (): ()) -> Result<(), crate::AppError> {
+    sqlx::query!("DELETE FROM kernel.rate_limits WHERE window_start < now() - interval '1 day'")
+        .execute(&state.db)
         .await?;
     Ok(())
 }

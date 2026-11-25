@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     checkout_token,
-    paddle::{Envelope, Subscription},
+    paddle::{Envelope, Paddle, Subscription},
     service,
 };
 
@@ -45,24 +45,21 @@ pub(crate) async fn apply(
         return Ok(false);
     }
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM tenancy.organizations WHERE id = $1) AS "exists!""#,
-        org_id
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let exists =
+        sqlx::query_scalar!("SELECT id FROM tenancy.organizations WHERE id = $1 FOR KEY SHARE", org_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some();
     if !exists {
-        tracing::warn!(subscription = %subscription.id, "subscription for a deleted organization ignored");
+        tx.commit().await?;
+        tracing::warn!(subscription = %subscription.id, "subscription for a deleted organization, canceling");
+        if subscription.status != "canceled"
+            && let Some(paddle) = &service(state)?.paddle
+        {
+            cancel(paddle, &subscription.id).await?;
+        }
         return Ok(false);
     }
-    sqlx::query!(
-        "INSERT INTO billing.customers (org_id, paddle_customer_id) VALUES ($1, $2)
-         ON CONFLICT (org_id) DO UPDATE SET paddle_customer_id = excluded.paddle_customer_id",
-        org_id,
-        subscription.customer_id
-    )
-    .execute(&mut *tx)
-    .await?;
     let applied = sqlx::query!(
         "INSERT INTO billing.subscriptions
            (id, org_id, status, price_ids, current_period_end, scheduled_change, scheduled_change_at, source_updated_at)
@@ -86,6 +83,16 @@ pub(crate) async fn apply(
     .await?
     .rows_affected()
         == 1;
+    if applied && subscription.status != "canceled" {
+        sqlx::query!(
+            "INSERT INTO billing.customers (org_id, paddle_customer_id) VALUES ($1, $2)
+             ON CONFLICT (org_id) DO UPDATE SET paddle_customer_id = excluded.paddle_customer_id",
+            org_id,
+            subscription.customer_id
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     if applied {
         state.jobs.publish(&mut tx, &SubscriptionChanged { org_id }).await?;
         let entry = Entry {
@@ -138,6 +145,17 @@ pub(crate) async fn reconcile(state: AppState, (): ()) -> Result<(), AppError> {
     Ok(())
 }
 
+async fn cancel(paddle: &Paddle, id: &str) -> Result<(), AppError> {
+    let body = json!({ "effective_from": "immediately" });
+    if let Err(error) = paddle.call(Method::POST, &format!("/subscriptions/{id}/cancel"), Some(&body)).await {
+        let current = paddle.call(Method::GET, &format!("/subscriptions/{id}"), None).await?;
+        if current["data"]["status"] != "canceled" {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn org_deleted(state: AppState, event: OrgDeleted) -> Result<(), AppError> {
     let service = service(&state)?;
     let mut tx = db::tenant_tx(&state.db, event.org_id).await?;
@@ -150,15 +168,7 @@ pub(crate) async fn org_deleted(state: AppState, event: OrgDeleted) -> Result<()
     tx.commit().await?;
     if let Some(paddle) = &service.paddle {
         for id in &active {
-            let body = json!({ "effective_from": "immediately" });
-            if let Err(error) =
-                paddle.call(Method::POST, &format!("/subscriptions/{id}/cancel"), Some(&body)).await
-            {
-                let current = paddle.call(Method::GET, &format!("/subscriptions/{id}"), None).await?;
-                if current["data"]["status"] != "canceled" {
-                    return Err(error);
-                }
-            }
+            cancel(paddle, id).await?;
         }
     }
     let mut tx = db::tenant_tx(&state.db, event.org_id).await?;

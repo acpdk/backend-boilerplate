@@ -47,4 +47,16 @@ $$;
 REVOKE ALL ON FUNCTION privacy.expire_exports() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION privacy.expire_exports() TO app;
 
+CREATE FUNCTION privacy.stalled_erasures(job text) RETURNS TABLE (id uuid, user_id uuid)
+    LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, privacy, kernel AS $$
+    SELECT r.id, r.user_id FROM privacy.requests r
+    WHERE r.kind = 'erasure' AND r.status IN ('scheduled', 'pending') AND r.due_at < now() - interval '1 hour'
+      AND NOT EXISTS (
+          SELECT 1 FROM kernel.jobs j
+          WHERE j.name = job AND j.state IN ('pending', 'running') AND j.payload->>'request_id' = r.id::text
+      )
+$$;
+REVOKE ALL ON FUNCTION privacy.stalled_erasures(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION privacy.stalled_erasures(text) TO app;
+
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA privacy TO app;

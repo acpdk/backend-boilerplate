@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH exhausted AS (\n            UPDATE kernel.jobs SET\n              state = CASE WHEN scheduled THEN 'pending' ELSE 'dead' END,\n              attempts = CASE WHEN scheduled THEN 0 ELSE attempts END,\n              run_at = CASE WHEN scheduled THEN now() + interval '1 hour' ELSE run_at END,\n              payload = CASE WHEN scheduled THEN payload ELSE 'null'::jsonb END,\n              finished_at = CASE WHEN scheduled THEN NULL ELSE now() END,\n              locked_until = NULL,\n              last_error = 'lease expired on the last attempt'\n            WHERE state = 'running' AND locked_until < now() AND attempts >= max_attempts\n        ),\n        pending AS (\n            SELECT id FROM kernel.jobs\n            WHERE state = 'pending' AND run_at <= now() AND name = ANY($3)\n            ORDER BY run_at\n            LIMIT $1\n            FOR UPDATE SKIP LOCKED\n        ),\n        expired AS (\n            SELECT id FROM kernel.jobs\n            WHERE state = 'running' AND locked_until < now() AND attempts < max_attempts AND name = ANY($3)\n            ORDER BY locked_until\n            LIMIT $1\n            FOR UPDATE SKIP LOCKED\n        ),\n        due AS (SELECT id FROM expired UNION ALL SELECT id FROM pending LIMIT $1)\n        UPDATE kernel.jobs AS job\n        SET state = 'running', attempts = job.attempts + 1, locked_until = now() + make_interval(secs => $2)\n        FROM due WHERE job.id = due.id\n        RETURNING job.id, job.name, job.payload, job.attempts, job.max_attempts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "kernel.jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "kernel.jobs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "kernel.jobs",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "kernel.jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "max_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "kernel.jobs",
+            "name": "max_attempts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Float8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c5111c3219de266c9f1e15af75eac27761d2fe319a7ef4efb0f31568df4bd99c"
+}

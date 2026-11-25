@@ -15,8 +15,6 @@ install -m 0644 "$here/sshd.conf" /etc/ssh/sshd_config.d/90-backend.conf
 systemctl reload ssh
 
 install -m 0644 "$here/nftables.conf" /etc/nftables.conf
-systemctl enable --now nftables
-nft -f /etc/nftables.conf
 
 dpkg-reconfigure -f noninteractive unattended-upgrades
 systemctl enable --now docker

@@ -271,11 +271,20 @@ pub(crate) async fn finish(
     let id_token = tokens["id_token"].as_str().ok_or(AppError::Unauthenticated)?;
     let claims = validate(provider, id_token, &ceremony.nonce, OffsetDateTime::now_utc().unix_timestamp())?;
     let user_id = resolve(&state, provider, &claims, row.user_id).await?;
+    if row.user_id.is_some() {
+        return Ok((cookies::set(COOKIE, "", 0), Json(json!({ "linked": true }))).into_response());
+    }
     let mut tx = state.db.begin().await?;
+    let mfa = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM identity.totp WHERE user_id = $1 AND confirmed_at IS NOT NULL) AS "mfa!""#,
+        user_id
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, &format!("oidc:{}", provider.name)).await?;
     tx.commit().await?;
-    Ok((set_cookie(&token, service), cookies::set(COOKIE, "", 0), Json(json!({ "mfa_required": false })))
+    Ok((set_cookie(&token, service), cookies::set(COOKIE, "", 0), Json(json!({ "mfa_required": mfa })))
         .into_response())
 }
 

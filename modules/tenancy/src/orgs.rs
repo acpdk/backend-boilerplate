@@ -246,6 +246,7 @@ pub(crate) async fn delete(State(state): State<AppState>, member: Member) -> Res
     member.audit(&mut tx, "tenancy.org_deleted", None).await?;
     tx.commit().await?;
     service(&state)?.forget_org(member.org_id);
+    state.vault()?.shred(member.org_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -298,7 +299,7 @@ pub(crate) async fn members(
     Ok(Json(members))
 }
 
-async fn lock_org(conn: &mut PgConnection, org_id: Uuid) -> Result<Option<Uuid>, AppError> {
+pub(crate) async fn lock_org(conn: &mut PgConnection, org_id: Uuid) -> Result<Option<Uuid>, AppError> {
     Ok(sqlx::query_scalar!(
         "SELECT personal_owner FROM tenancy.organizations WHERE id = $1 FOR UPDATE",
         org_id
@@ -307,9 +308,16 @@ async fn lock_org(conn: &mut PgConnection, org_id: Uuid) -> Result<Option<Uuid>,
     .await?)
 }
 
-struct Held {
-    owner: bool,
-    permissions: PermissionSet,
+pub(crate) struct Held {
+    pub owner: bool,
+    pub permissions: PermissionSet,
+}
+
+pub(crate) async fn authority(conn: &mut PgConnection, member: &Member) -> Result<Held, AppError> {
+    match member.user() {
+        Ok(user) => role_of(conn, member, user.user_id).await?.ok_or(AppError::Forbidden),
+        Err(_) => Ok(Held { owner: false, permissions: member.permissions }),
+    }
 }
 
 async fn role_of(conn: &mut PgConnection, member: &Member, user_id: Uuid) -> Result<Option<Held>, AppError> {
@@ -365,6 +373,7 @@ pub(crate) async fn change_role(
     member.require(MEMBERS_MANAGE)?;
     let mut tx = member.tx(&state.db).await?;
     lock_org(&mut tx, member.org_id).await?;
+    let caller = authority(&mut tx, &member).await?;
     let current = role_of(&mut tx, &member, user_id).await?.ok_or(AppError::NotFound)?;
     let role = sqlx::query!(
         "SELECT builtin, permissions FROM tenancy.roles WHERE id = $1 AND org_id = $2",
@@ -378,8 +387,8 @@ pub(crate) async fn change_role(
         crate::member::role_permissions(member.registry(), role.builtin.as_deref(), &role.permissions);
     let touches_owner = current.owner || role.builtin.as_deref() == Some("owner");
     let outranked =
-        !granted.is_subset_of(member.permissions) || !current.permissions.is_subset_of(member.permissions);
-    if !member.owner && (touches_owner || outranked) {
+        !granted.is_subset_of(caller.permissions) || !current.permissions.is_subset_of(caller.permissions);
+    if !caller.owner && (touches_owner || outranked) {
         return Err(AppError::Forbidden);
     }
     if current.owner && role.builtin.as_deref() != Some("owner") && owners(&mut tx, member.org_id).await? <= 1
@@ -415,12 +424,13 @@ pub(crate) async fn remove_member(
     if personal_owner == Some(user_id) {
         return Err(AppError::Conflict("the owner cannot leave a personal organization".into()));
     }
+    let caller = authority(&mut tx, &member).await?;
     let current = role_of(&mut tx, &member, user_id).await?.ok_or(AppError::NotFound)?;
-    if !leaving && !member.owner && !current.permissions.is_subset_of(member.permissions) {
+    if !leaving && !caller.owner && !current.permissions.is_subset_of(caller.permissions) {
         return Err(AppError::Forbidden);
     }
     if current.owner {
-        if !member.owner {
+        if !caller.owner {
             return Err(AppError::Forbidden);
         }
         if owners(&mut tx, member.org_id).await? <= 1 {

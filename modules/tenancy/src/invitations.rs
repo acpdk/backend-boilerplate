@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
 use identity::Authenticated;
 use kernel::{
-    AppError, AppState,
+    AppError, AppState, SharedLimiter,
     audit::{self, Entry},
     db,
     http::Json,
@@ -19,9 +21,12 @@ use uuid::Uuid;
 use crate::{
     MEMBERS_INVITE, MEMBERS_READ,
     member::{Member, role_permissions, service},
+    orgs::authority,
 };
 
 const INVITATION_TTL_SECS: f64 = 604_800.0;
+const ORG_INVITES: SharedLimiter = SharedLimiter::new("invite_org", 100, Duration::from_hours(24));
+const RECIPIENT_INVITES: SharedLimiter = SharedLimiter::new("invite_to", 3, Duration::from_hours(1));
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -51,11 +56,14 @@ pub(crate) async fn create(
     .await?
     .ok_or_else(|| AppError::Invalid("unknown role".into()))?;
     let granted = role_permissions(member.registry(), role.builtin.as_deref(), &role.permissions);
+    let caller = authority(&mut tx, &member).await?;
     if role.builtin.as_deref() == Some("owner")
-        || (!member.owner && !granted.is_subset_of(member.permissions))
+        || (!caller.owner && !granted.is_subset_of(caller.permissions))
     {
         return Err(AppError::Forbidden);
     }
+    ORG_INVITES.hit(&state, &member.org_id.to_string()).await?;
+    RECIPIENT_INVITES.hit(&state, &email).await?;
     let token = format!("{}.{}", member.org_id.simple(), token::random_token());
     let id = sqlx::query_scalar!(
         "INSERT INTO tenancy.invitations (org_id, email_index, email_sealed, role_id, token_hash, invited_by, expires_at)

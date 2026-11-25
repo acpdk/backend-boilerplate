@@ -10,8 +10,33 @@ use uuid::Uuid;
 use crate::{
     MEMBERS_READ, ROLES_MANAGE,
     member::{Member, role_permissions, service},
-    orgs::{clean_name, conflict},
+    orgs::{authority, clean_name, conflict, lock_org},
 };
+
+async fn guard_role(
+    tx: &mut sqlx::PgConnection,
+    member: &Member,
+    role_id: Uuid,
+    granted: Option<&[String]>,
+) -> Result<(), AppError> {
+    lock_org(tx, member.org_id).await?;
+    let caller = authority(tx, member).await?;
+    let role = sqlx::query!(
+        "SELECT permissions FROM tenancy.roles WHERE id = $1 AND org_id = $2 AND builtin IS NULL",
+        role_id,
+        member.org_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let held = role_permissions(member.registry(), None, &role.permissions);
+    let granted = granted.map_or(held, |names| member.registry().set(names.iter().map(String::as_str)));
+    let within = held.is_subset_of(caller.permissions) && granted.is_subset_of(caller.permissions);
+    if !(caller.owner || within) {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Role {
@@ -103,6 +128,7 @@ pub(crate) async fn update(
     member.require(ROLES_MANAGE)?;
     let (name, permissions) = validated(&member, &input)?;
     let mut tx = member.tx(&state.db).await?;
+    guard_role(&mut tx, &member, role_id, permissions.as_deref()).await?;
     let updated = sqlx::query!(
         "UPDATE tenancy.roles SET name = coalesce($3, name), permissions = coalesce($4, permissions)
          WHERE id = $2 AND org_id = $1 AND builtin IS NULL",
@@ -131,6 +157,7 @@ pub(crate) async fn delete(
 ) -> Result<StatusCode, AppError> {
     member.require(ROLES_MANAGE)?;
     let mut tx = member.tx(&state.db).await?;
+    guard_role(&mut tx, &member, role_id, None).await?;
     let deleted = sqlx::query!(
         "DELETE FROM tenancy.roles WHERE id = $2 AND org_id = $1 AND builtin IS NULL",
         member.org_id,

@@ -5,7 +5,9 @@ use axum::{
     http::{header, request::Parts},
 };
 use identity::{Authenticated, SessionUser};
-use kernel::{AppError, AppState, Env, Permission, PermissionSet, Permissions, StartupError, db, token};
+use kernel::{
+    AppError, AppState, Broadcast, Env, Permission, PermissionSet, Permissions, StartupError, db, token,
+};
 use moka::sync::Cache;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -100,11 +102,12 @@ struct Access {
 pub(crate) struct Service {
     access: Cache<(Uuid, Uuid), Access>,
     keys: Cache<Vec<u8>, (Uuid, Uuid, PermissionSet)>,
+    broadcast: Broadcast,
     pub origin: String,
 }
 
 impl Service {
-    pub fn from_env(env: &Env) -> Result<Self, StartupError> {
+    pub fn from_env(env: &Env, broadcast: Broadcast) -> Result<Self, StartupError> {
         let seconds: u64 = env.or("TENANCY_CACHE_SECS", 10)?;
         let capacity = if seconds == 0 { 0 } else { 100_000 };
         let ttl = Duration::from_secs(seconds.max(1));
@@ -114,21 +117,59 @@ impl Service {
                 .max_capacity(capacity)
                 .support_invalidation_closures()
                 .build(),
-            keys: Cache::builder().time_to_live(ttl).max_capacity(capacity).build(),
+            keys: Cache::builder()
+                .time_to_live(ttl)
+                .max_capacity(capacity)
+                .support_invalidation_closures()
+                .build(),
+            broadcast,
             origin: env.required("APP_PUBLIC_ORIGIN")?,
         })
     }
 
     pub fn forget(&self, org_id: Uuid, user_id: Uuid) {
-        self.access.invalidate(&(org_id, user_id));
+        self.evict(Some(&format!("a:{org_id}:{user_id}")), true);
     }
 
     pub fn forget_org(&self, org_id: Uuid) {
-        let _ = self.access.invalidate_entries_if(move |key, _| key.0 == org_id);
+        self.evict(Some(&format!("o:{org_id}")), true);
     }
 
     pub fn forget_key(&self, hash: &[u8]) {
-        self.keys.invalidate(hash);
+        self.evict(Some(&format!("k:{}", hex::encode(hash))), true);
+    }
+
+    pub fn evict(&self, key: Option<&str>, announce: bool) {
+        let parsed = key.and_then(|key| key.split_once(':'));
+        match parsed {
+            Some(("a", ids)) => {
+                if let Some((org, user)) = ids
+                    .split_once(':')
+                    .and_then(|(org, user)| Some((org.parse::<Uuid>().ok()?, user.parse().ok()?)))
+                {
+                    self.access.invalidate(&(org, user));
+                    let _ = self.keys.invalidate_entries_if(move |_, value| value.0 == org);
+                }
+            }
+            Some(("o", org)) => {
+                if let Ok(org_id) = org.parse::<Uuid>() {
+                    let _ = self.access.invalidate_entries_if(move |key, _| key.0 == org_id);
+                    let _ = self.keys.invalidate_entries_if(move |_, value| value.0 == org_id);
+                }
+            }
+            Some(("k", hash)) => {
+                if let Ok(hash) = hex::decode(hash) {
+                    self.keys.invalidate(&hash);
+                }
+            }
+            _ => {
+                self.access.invalidate_all();
+                self.keys.invalidate_all();
+            }
+        }
+        if let (true, Some(key)) = (announce, key) {
+            self.broadcast.send("tenancy", key);
+        }
     }
 }
 
@@ -266,9 +307,11 @@ async fn authenticate_key(
     }
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let row = sqlx::query!(
-        "UPDATE tenancy.api_keys SET last_used_at = now()
-         WHERE token_hash = $1 AND org_id = $2 AND (expires_at IS NULL OR expires_at > now())
-         RETURNING id, permissions",
+        "UPDATE tenancy.api_keys k SET last_used_at = now()
+         FROM tenancy.memberships m JOIN tenancy.roles r ON r.id = m.role_id
+         WHERE k.token_hash = $1 AND k.org_id = $2 AND (k.expires_at IS NULL OR k.expires_at > now())
+           AND m.org_id = k.org_id AND m.user_id = k.created_by
+         RETURNING k.id, k.permissions, r.builtin, r.permissions AS held",
         hash,
         org_id
     )
@@ -276,7 +319,9 @@ async fn authenticate_key(
     .await?
     .ok_or(AppError::Unauthenticated)?;
     tx.commit().await?;
-    let permissions = registry.set(row.permissions.iter().map(String::as_str));
+    let permissions = registry
+        .set(row.permissions.iter().map(String::as_str))
+        .intersection(role_permissions(registry, row.builtin.as_deref(), &row.held));
     service.keys.insert(hash, (org_id, row.id, permissions));
     Ok((row.id, permissions))
 }

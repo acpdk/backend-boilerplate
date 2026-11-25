@@ -172,10 +172,7 @@ async fn locks_failed_sign_ins_per_network_without_locking_the_owner_out(db: PgP
     for host in 0..50 {
         login_from(&app, "ada@example.com", "wrong password here!", &format!("192.0.2.{host}")).await;
     }
-    assert_eq!(
-        login_from(&app, "ada@example.com", PASSWORD, "198.51.100.3").await,
-        StatusCode::TOO_MANY_REQUESTS
-    );
+    assert_eq!(login_from(&app, "ada@example.com", PASSWORD, "198.51.100.3").await, StatusCode::OK);
     app.run_jobs().await;
     let alerts: Vec<_> =
         app.outbox.messages().into_iter().filter(|m| m.subject == "Many failed sign-in attempts").collect();

@@ -300,6 +300,71 @@ async fn roles_cannot_escalate_privileges(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn api_keys_and_role_edits_follow_the_current_authority(db: PgPool) {
+    let app = app(db).await;
+    let ada = register(&app, "ada@example.com").await;
+    let acme = create_org(&app, &ada, "Acme").await;
+    let bob = join(&app, &ada, &acme, "bob@example.com", "admin").await;
+    let bob_id = call(&app, Method::GET, "/me", None, &bob).await.body["id"].as_str().unwrap().to_owned();
+    let created = call(
+        &app,
+        Method::POST,
+        &format!("/orgs/{acme}/api-keys"),
+        Some(json!({ "name": "Bob", "permissions": ["members.read", "members.manage"] })),
+        &bob,
+    )
+    .await;
+    let key = created.body["key"].as_str().unwrap().to_owned();
+    assert_eq!(
+        bearer(&app, Method::GET, &format!("/orgs/{acme}/members"), &key).await.status,
+        StatusCode::OK
+    );
+
+    let powerful = call(
+        &app,
+        Method::POST,
+        &format!("/orgs/{acme}/roles"),
+        Some(json!({ "name": "Powerful", "permissions": ["members.read", "members.manage", "roles.manage", "api_keys.manage"] })),
+        &ada,
+    )
+    .await;
+    let limited = call(
+        &app,
+        Method::POST,
+        &format!("/orgs/{acme}/roles"),
+        Some(json!({ "name": "Limited", "permissions": ["members.read", "roles.manage"] })),
+        &ada,
+    )
+    .await;
+    let carol = join(&app, &ada, &acme, "carol@example.com", "member").await;
+    let carol_id = call(&app, Method::GET, "/me", None, &carol).await.body["id"].as_str().unwrap().to_owned();
+    call(
+        &app,
+        Method::PATCH,
+        &format!("/orgs/{acme}/members/{carol_id}"),
+        Some(json!({ "role_id": limited.body["id"] })),
+        &ada,
+    )
+    .await;
+    let downgrade = call(
+        &app,
+        Method::PATCH,
+        &format!("/orgs/{acme}/roles/{}", powerful.body["id"].as_str().unwrap()),
+        Some(json!({ "permissions": ["members.read"] })),
+        &carol,
+    )
+    .await;
+    assert_eq!(downgrade.status, StatusCode::FORBIDDEN);
+
+    let removed = call(&app, Method::DELETE, &format!("/orgs/{acme}/members/{bob_id}"), None, &ada).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        bearer(&app, Method::GET, &format!("/orgs/{acme}/members"), &key).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn api_keys_are_scoped_to_their_organization(db: PgPool) {
     let app = app(db).await;
     let ada = register(&app, "ada@example.com").await;

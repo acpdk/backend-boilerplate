@@ -89,7 +89,7 @@ async fn check_totp(
     confirmed: bool,
 ) -> Result<(), AppError> {
     let service = service(state)?;
-    service.mfa_attempts.hit(&user_id.to_string())?;
+    service.mfa_attempts.hit(state, &user_id.to_string()).await?;
     let row = sqlx::query!(
         "SELECT secret, last_step FROM identity.totp WHERE user_id = $1 AND (confirmed_at IS NOT NULL) = $2",
         user_id,
@@ -119,7 +119,7 @@ async fn check_totp(
     if accepted.rows_affected() == 0 {
         return Err(AppError::Unauthenticated);
     }
-    service.mfa_attempts.reset(&user_id.to_string());
+    service.mfa_attempts.reset(state, &user_id.to_string()).await?;
     Ok(())
 }
 
@@ -164,7 +164,7 @@ pub(crate) async fn disable(
     session::revoke_all(&mut tx, service, session.user_id, Some(session.session_id)).await?;
     alert(&state, &mut tx, session.user_id, "identity.totp_disabled", &Email::TotpDisabled).await?;
     tx.commit().await?;
-    service.sessions.invalidate_all();
+    service.forget_sessions();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -188,7 +188,7 @@ pub(crate) async fn verify_recovery(
     Json(input): Json<CodeInput>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.mfa_attempts.hit(&session.user_id.to_string())?;
+    service.mfa_attempts.hit(&state, &session.user_id.to_string()).await?;
     let mut tx = state.db.begin().await?;
     let remaining = sqlx::query_scalar!(
         r#"WITH used AS (
