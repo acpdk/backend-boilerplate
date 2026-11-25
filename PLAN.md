@@ -234,7 +234,7 @@ Defense in depth on top of application checks:
 | Passkey | Primary method. Discoverable credentials, user verification required |
 | Email + password | Argon2id; NIST 800-63B-4 rules (below) |
 | Magic link | Single-use, 15 min TTL, bound to the requesting browser via cookie |
-| OAuth / OIDC | Google, GitHub, Apple via `openidconnect`; PKCE + `state` + `nonce`; link to existing accounts only after email ownership proof |
+| OAuth / OIDC | One generic OIDC adapter (`openidconnect`), Google enabled at launch; Apple and Microsoft added by configuration; PKCE + `state` + `nonce`; link to existing accounts only after email ownership proof |
 
 **Password policy (NIST SP 800-63B-4).**
 
@@ -263,7 +263,7 @@ Defense in depth on top of application checks:
 
 - Uniform responses and constant-time paths for login, signup and reset, so accounts cannot be enumerated.
 - Progressive delays per account and per IP; temporary lockout notifies the user by email.
-- Optional Cloudflare Turnstile verification on signup and reset.
+- Adaptive Cloudflare Turnstile: off by default, required on signup and reset only after the rate limiter flags an IP or account.
 
 ### 6.2 Tenancy and RBAC
 
@@ -430,9 +430,10 @@ Secrets are mounted from `/run/secrets` with mode `0400`. Nothing sensitive goes
 ### 8.3 Cloudflare
 
 - Tunnel ingress routes only to `app:8080`. No WARP routing or private network routes, since attackers abuse those for lateral movement.
-- Ingress rules:
-  - `app.example.com/api/*` → `app`
-  - `app.example.com/*` → frontend
+- Frontend served from Cloudflare Pages/Workers on `app.example.com`; a Worker route forwards `app.example.com/api/*` to the tunnel hostname, so browsers stay same-origin.
+- Tunnel ingress rules:
+  - `origin.example.com` → `app` (reachable only from the Worker, enforced with a shared header secret and Cloudflare Access service token)
+  - `api.example.com` → `app`, API keys only, no cookies (enabled when third-party API access is needed)
   - `admin.example.com` → `app` behind Cloudflare Access. The app verifies the `Cf-Access-Jwt-Assertion` header on admin routes.
 - WAF managed rules, bot fight mode, and rate limiting rules at the edge as the first layer; the app's own limits are the second layer.
 - TLS 1.3 only at the edge; post-quantum key exchange is on by default.
@@ -441,6 +442,7 @@ Secrets are mounted from `/run/secrets` with mode `0400`. Nothing sensitive goes
 ### 8.4 Backups and recovery
 
 - Point-in-time recovery from WAL-G (RPO ≤ 1 min, RTO ≤ 1 h target).
+- Backups go to Cloudflare R2 buckets created with EU jurisdiction, so data never leaves the EU.
 - Retention: main database 30 days, `vault` 7 days.
 - Automated monthly restore test into a scratch container, with an integrity query suite.
 
@@ -460,13 +462,13 @@ Secrets are mounted from `/run/secrets` with mode `0400`. Nothing sensitive goes
 | Leg | Target |
 |---|---|
 | Browser → Cloudflare edge | Network bound; HTTP/3, 0-RTT disabled for unsafe methods |
-| Edge → tunnel → VPS | Keep the VPS in the same region as most users; QUIC tunnel, persistent HTTP/2 to origin |
+| Edge → tunnel → VPS | EU VPS, edge PoP close to it; QUIC tunnel, persistent HTTP/2 to origin |
 | Origin, cached read | p99 < 1 ms |
 | Origin, one DB round trip | p99 < 10 ms |
 
 ### 9.2 Network and edge
 
-- Serve the API on the same origin as the frontend (`/api`), so browsers send no CORS preflight. This saves a full round trip per request. If the frontend is on Cloudflare Pages, a Worker route proxies `/api/*` to the tunnel hostname.
+- Serve the API on the same origin as the frontend (`/api`), so browsers send no CORS preflight. This saves a full round trip per request. The frontend is on Cloudflare Pages/Workers and a Worker route proxies `/api/*` to the tunnel hostname.
 - Compression (Brotli/Zstd) happens at the edge, not in the app.
 - `ETag` + `If-None-Match` → `304` on read endpoints.
 
@@ -606,16 +608,18 @@ Exit: a new example module is added in `app/` in under 30 minutes using only the
 
 ---
 
-## 13. Open Decisions
+## 13. Decisions
 
-| Decision | Default if not decided |
+| Topic | Decision |
 |---|---|
-| Frontend hosting (VPS behind the same tunnel vs Cloudflare Pages + Worker proxy) | Same tunnel, path-based ingress |
-| OAuth providers at launch | Google and GitHub |
-| EU email provider fallback | Keep Resend; revisit if the CJEU annuls the DPF |
-| Turnstile on by default | Off; enabled per product |
-
----
+| Hosting region | VPS in the EU with an EU-owned provider (Hetzner, OVHcloud or Scaleway); backups in R2 with EU jurisdiction |
+| Personal data at rest | Per-user data keys in `vault`, crypto-shredding, `vault` backups kept 7 days |
+| Account model | Personal organization per user |
+| API origin | Browsers use same-origin `/api`; `api.example.com` reserved for API-key clients |
+| Frontend hosting | Cloudflare Pages/Workers with a Worker proxy to the tunnel |
+| Social login | Generic OIDC adapter, Google at launch |
+| Email | Resend under SCCs + DPF behind the `Mailer` trait |
+| Bot protection | Adaptive Turnstile, off until rate limits trigger |
 
 ## 14. References
 
