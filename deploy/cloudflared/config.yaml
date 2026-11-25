@@ -25,7 +25,7 @@ ingress:
         teamName: TEAM_NAME
         audTag: [ADMIN_AUD_TAG]
   - hostname: ssh.example.com
-    service: ssh://host.docker.internal:22
+    service: ssh://172.31.255.1:22
     originRequest:
       access:
         required: true

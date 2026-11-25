@@ -7,8 +7,8 @@ mod sync;
 use std::{fs, sync::Arc, time::Duration};
 
 use kernel::{
-    AppError, AppState, Broadcast, ConfigError, Env, Event, JobSpec, Module, Outbound, Permission, Secret,
-    Services, StartupError, Trigger, db,
+    AppError, AppState, Broadcast, ConfigError, Env, Event, Generation, JobSpec, Module, Outbound,
+    Permission, Secret, Services, StartupError, Trigger, db,
 };
 use moka::sync::Cache;
 use sqlx::migrate::Migrator;
@@ -34,6 +34,7 @@ pub(crate) struct Service {
     webhook_secret: Option<Secret>,
     cache: Cache<Uuid, Entitlements>,
     broadcast: Broadcast,
+    generation: Generation,
 }
 
 impl Service {
@@ -69,15 +70,17 @@ impl Service {
             .time_to_live(Duration::from_secs(seconds.max(1)))
             .max_capacity(if seconds == 0 { 0 } else { 100_000 })
             .build();
-        Ok(Self { catalog, paddle, webhook_secret, cache, broadcast })
+        Ok(Self { catalog, paddle, webhook_secret, cache, broadcast, generation: Generation::default() })
     }
 
     pub(crate) fn forget(&self, org_id: Uuid) {
+        self.generation.bump();
         self.cache.invalidate(&org_id);
         self.broadcast.send("billing", &org_id.to_string());
     }
 
     fn evict(&self, key: Option<&str>) {
+        self.generation.bump();
         match key.and_then(|key| key.parse::<Uuid>().ok()) {
             Some(org_id) => self.cache.invalidate(&org_id),
             None => self.cache.invalidate_all(),
@@ -98,6 +101,7 @@ pub async fn entitlements(state: &AppState, org_id: Uuid) -> Result<Entitlements
     if let Some(cached) = service.cache.get(&org_id) {
         return Ok(cached);
     }
+    let ticket = service.generation.ticket();
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let rows = sqlx::query!("SELECT status, price_ids FROM billing.subscriptions WHERE org_id = $1", org_id)
         .fetch_all(&mut *tx)
@@ -106,6 +110,9 @@ pub async fn entitlements(state: &AppState, org_id: Uuid) -> Result<Entitlements
     let entitlements =
         service.catalog.entitlements(rows.iter().map(|row| (row.status.as_str(), row.price_ids.as_slice())));
     service.cache.insert(org_id, entitlements.clone());
+    if service.generation.changed(ticket) {
+        service.cache.invalidate(&org_id);
+    }
     Ok(entitlements)
 }
 

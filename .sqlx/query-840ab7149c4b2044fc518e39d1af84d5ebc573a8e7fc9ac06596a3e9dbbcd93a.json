@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO privacy.requests (user_id, requested_by, kind, status, due_at)\n         SELECT $1, $1, 'erasure', 'scheduled', now() + make_interval(secs => $2)\n         WHERE NOT EXISTS (SELECT 1 FROM privacy.requests WHERE user_id = $1 AND kind = 'erasure' AND status = 'scheduled')\n         RETURNING id, due_at AS \"due_at!\"",
+  "query": "SELECT id, due_at, status FROM privacy.requests\n         WHERE user_id = $1 AND kind = 'erasure' AND status IN ('scheduled', 'pending')",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "due_at!",
+        "name": "due_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -24,18 +24,29 @@
             "name": "due_at"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy.requests",
+            "name": "status"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Float8"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "27010e6d7850d49a6f313cbd1dcde8536fdf60e001ad6f8d52e04f9320bfa762"
+  "hash": "840ab7149c4b2044fc518e39d1af84d5ebc573a8e7fc9ac06596a3e9dbbcd93a"
 }

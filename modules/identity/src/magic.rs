@@ -41,7 +41,7 @@ pub(crate) async fn request(
     service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let binding = token::random_token();
-    if service.mail_allowed(&state, &email, &ClientIp(ip).bucket()).await? {
+    if service.mail_allowed(&state, &email, ip).await? {
         let mut conn = state.db.acquire().await?;
         let job = MagicRequest { email, binding: hex::encode(token::hash_token(&binding)) };
         state.jobs.enqueue(&mut conn, SEND_JOB, &job).await?;

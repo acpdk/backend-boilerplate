@@ -67,7 +67,7 @@ All routes live under `/api/v1`, and the full contract is served at `/api/v1/ope
 | Audit | `GET /me/security-log`, `GET /orgs/{org_id}/audit-log` |
 | Webhooks | `POST /webhooks/resend`, `POST /webhooks/paddle` |
 
-Email links point to `{APP_PUBLIC_ORIGIN}/verify-email`, `/reset-password` and `/accept-invitation`, with the token in the URL fragment (`#token=...`) so it never reaches server logs or `Referer` headers. Sign-up sets a `__Host-signup` cookie. When the address is confirmed from another browser, the password chosen at sign-up is discarded and `POST /auth/verify-email` answers `password_required: true`, so nobody can pre-register someone else's address with a password they know. Repeated failed logins lock that address for the client's network for 15 minutes; across all networks they trigger Turnstile instead of a hard lock.
+Email links point to `{APP_PUBLIC_ORIGIN}/verify-email`, `/reset-password` and `/accept-invitation`, with the token in the URL fragment (`#token=...`) so it never reaches server logs or `Referer` headers. Sign-up sets a `__Host-signup` cookie. When the address is confirmed from another browser, the password chosen at sign-up is discarded, no session is created and `POST /auth/verify-email` answers `login_required: true`: the user signs in with a magic link or a password reset. Nobody can pre-register someone else's address with a password they know, or log a victim into an attacker's account with a confirmation link. Repeated failed logins lock that address for the client's network for 15 minutes; across all networks they trigger Turnstile, which production requires.
 
 Errors follow RFC 9457. Besides the usual statuses, clients handle these problem types:
 

@@ -207,7 +207,19 @@ pub(crate) async fn build(state: AppState, input: BuildExport) -> Result<(), App
     )
     .fetch_optional(&mut *tx)
     .await?;
-    if pending.is_none() {
+    let alive = match input.subject {
+        Subject::Org(id) => {
+            sqlx::query_scalar!("SELECT id FROM tenancy.organizations WHERE id = $1 FOR KEY SHARE", id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+        Subject::User(id) => {
+            sqlx::query_scalar!("SELECT id FROM identity.users WHERE id = $1 FOR KEY SHARE", id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+    };
+    if pending.is_none() || alive.is_none() {
         return Ok(());
     }
     let sealed =

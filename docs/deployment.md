@@ -10,7 +10,7 @@
 | Resend | Verified sending domain, API key, webhook to `/api/v1/webhooks/resend` (bounced, complained, suppressed) |
 | Paddle | Sandbox first, then live. API key with subscription, customer and portal permissions; notification destination to `/api/v1/webhooks/paddle` for `subscription.*` |
 | Google (optional) | OAuth client with redirect URI `https://app.example.com/auth/callback/google` |
-| Turnstile (optional) | Widget for the frontend and the secret for `IDENTITY_TURNSTILE_SECRET_FILE` |
+| Turnstile | Widget for the frontend; its secret goes in `deploy/secrets/turnstile_secret`. Required in production: it is the account-wide brake on password guessing |
 
 ## First deploy
 
@@ -23,12 +23,14 @@ $cf tunnel create backend
 cp ~/.cloudflared/<tunnel-id>.json deploy/secrets/cloudflared_credentials.json
 deploy/secrets.sh
 cp deploy/.env.example deploy/.env
+docker build -t registry.example.com/backend:1 . && docker push registry.example.com/backend:1
 docker compose -f deploy/compose.yaml --env-file deploy/.env build postgres
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --wait
 ```
 
 Before `secrets.sh` and `up`:
 
+- Edit `deploy/.env`: `APP_IMAGE` (the pushed image with its `@sha256:` digest, from `docker push`), `APP_PUBLIC_ORIGIN`, `MAIL_FROM`, `BACKUP_PREFIX` and `BACKUP_S3_ENDPOINT`.
 - Put the provider keys in `deploy/secrets/` (`resend_api_key`, `resend_webhook_secret`, `paddle_api_key`, `paddle_webhook_secret`, `r2_access_key_id`, `r2_secret_access_key`). `secrets.sh` fails while any is missing and makes them readable by the containers.
 - Edit `deploy/cloudflared/config.yaml` and `deploy/plans.toml`.
 - Size `deploy/postgres/postgresql.conf` to the VPS memory.
@@ -45,7 +47,7 @@ After `up`, check that `ssh` through the tunnel works, then run `sudo systemctl 
 
 ## Scheduled checks
 
-Add to the host crontab:
+Clone the repository to `/opt/backend` and add these lines with `sudo crontab -e` (root writes the log):
 
 ```cron
 17 3 1 * * cd /opt/backend && docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm --no-deps -e RESTORE_CHECK_SQL="SELECT count(*) FROM identity.users" backup restore-check.sh >> /var/log/restore-check.log 2>&1

@@ -191,11 +191,25 @@ impl PersonalData for PrivacyData {
             )
             .fetch_all(&mut *tx)
             .await?;
+            let requests = sqlx::query!(
+                "SELECT kind, status, created_at, due_at, completed_at FROM privacy.requests
+                 WHERE user_id = $1 ORDER BY created_at",
+                user_id
+            )
+            .fetch_all(&mut *tx)
+            .await?;
             tx.commit().await?;
-            Ok(json!({ "consent_history": rows.iter().map(|row| json!({
-                "purpose": row.purpose, "granted": row.granted, "policy_version": row.policy_version,
-                "source": row.source, "at": row.created_at.unix_timestamp(),
-            })).collect::<Vec<_>>() }))
+            Ok(json!({
+                "consent_history": rows.iter().map(|row| json!({
+                    "purpose": row.purpose, "granted": row.granted, "policy_version": row.policy_version,
+                    "source": row.source, "at": row.created_at.unix_timestamp(),
+                })).collect::<Vec<_>>(),
+                "requests": requests.iter().map(|row| json!({
+                    "kind": row.kind, "status": row.status, "requested_at": row.created_at.unix_timestamp(),
+                    "due_at": row.due_at.map(time::OffsetDateTime::unix_timestamp),
+                    "completed_at": row.completed_at.map(time::OffsetDateTime::unix_timestamp),
+                })).collect::<Vec<_>>(),
+            }))
         })
     }
 

@@ -6,7 +6,7 @@ use axum::{
 };
 use identity::{Authenticated, UserRegistered};
 use kernel::{
-    AppError, AppState, Event, PermissionSet,
+    AppError, AppState, Event, PermissionSet, Permissions,
     audit::{self, Entry},
     db,
     http::Json,
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     MEMBERS_MANAGE, MEMBERS_READ, ORG_UPDATE,
-    member::{Member, service},
+    member::{Actor, Member, service},
 };
 
 const BUILTIN_ROLES: [(&str, &str); 4] =
@@ -246,7 +246,6 @@ pub(crate) async fn delete(State(state): State<AppState>, member: Member) -> Res
     member.audit(&mut tx, "tenancy.org_deleted", None).await?;
     tx.commit().await?;
     service(&state)?.forget_org(member.org_id);
-    state.vault()?.shred(member.org_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -299,6 +298,10 @@ pub(crate) async fn members(
     Ok(Json(members))
 }
 
+pub(crate) async fn shred_org(state: AppState, event: OrgDeleted) -> Result<(), AppError> {
+    state.vault()?.shred(event.org_id).await
+}
+
 pub(crate) async fn lock_org(conn: &mut PgConnection, org_id: Uuid) -> Result<Option<Uuid>, AppError> {
     Ok(sqlx::query_scalar!(
         "SELECT personal_owner FROM tenancy.organizations WHERE id = $1 FOR UPDATE",
@@ -314,29 +317,51 @@ pub(crate) struct Held {
 }
 
 pub(crate) async fn authority(conn: &mut PgConnection, member: &Member) -> Result<Held, AppError> {
-    match member.user() {
-        Ok(user) => role_of(conn, member, user.user_id).await?.ok_or(AppError::Forbidden),
-        Err(_) => Ok(Held { owner: false, permissions: member.permissions }),
+    match &member.actor {
+        Actor::User(user) => role_of(conn, member, user.user_id).await?.ok_or(AppError::Forbidden),
+        Actor::ApiKey(key_id) => {
+            let row = sqlx::query!(
+                "SELECT k.permissions, r.builtin, r.permissions AS held FROM tenancy.api_keys k
+                 JOIN tenancy.memberships m ON m.org_id = k.org_id AND m.user_id = k.created_by
+                 JOIN tenancy.roles r ON r.id = m.role_id
+                 WHERE k.id = $1 AND k.org_id = $2 AND (k.expires_at IS NULL OR k.expires_at > now())",
+                key_id,
+                member.org_id
+            )
+            .fetch_optional(conn)
+            .await?
+            .ok_or(AppError::Forbidden)?;
+            let registry = member.registry();
+            let permissions = registry
+                .set(row.permissions.iter().map(String::as_str))
+                .intersection(crate::member::role_permissions(registry, row.builtin.as_deref(), &row.held));
+            Ok(Held { owner: false, permissions })
+        }
     }
 }
 
-async fn role_of(conn: &mut PgConnection, member: &Member, user_id: Uuid) -> Result<Option<Held>, AppError> {
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    registry: &Permissions,
+    org_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<Held>, AppError> {
     let row = sqlx::query!(
         "SELECT r.builtin, r.permissions FROM tenancy.memberships m
          JOIN tenancy.roles r ON r.id = m.role_id WHERE m.org_id = $1 AND m.user_id = $2",
-        member.org_id,
+        org_id,
         user_id
     )
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|row| Held {
         owner: row.builtin.as_deref() == Some("owner"),
-        permissions: crate::member::role_permissions(
-            member.registry(),
-            row.builtin.as_deref(),
-            &row.permissions,
-        ),
+        permissions: crate::member::role_permissions(registry, row.builtin.as_deref(), &row.permissions),
     }))
+}
+
+async fn role_of(conn: &mut PgConnection, member: &Member, user_id: Uuid) -> Result<Option<Held>, AppError> {
+    held(conn, member.registry(), member.org_id, user_id).await
 }
 
 async fn require_current_owner(conn: &mut PgConnection, member: &Member) -> Result<Uuid, AppError> {

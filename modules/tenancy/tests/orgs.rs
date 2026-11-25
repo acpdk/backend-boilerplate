@@ -356,12 +356,29 @@ async fn api_keys_and_role_edits_follow_the_current_authority(db: PgPool) {
     .await;
     assert_eq!(downgrade.status, StatusCode::FORBIDDEN);
 
+    let admin_role = role_id(&app, &ada, &acme, "admin").await;
+    let invite = call(
+        &app,
+        Method::POST,
+        &format!("/orgs/{acme}/invitations"),
+        Some(json!({ "email": "dave@example.com", "role_id": admin_role })),
+        &bob,
+    )
+    .await;
+    assert_eq!(invite.status, StatusCode::CREATED);
+    app.run_jobs().await;
+    let invitation = link_token(&app, "dave@example.com");
+
     let removed = call(&app, Method::DELETE, &format!("/orgs/{acme}/members/{bob_id}"), None, &ada).await;
     assert_eq!(removed.status, StatusCode::NO_CONTENT);
     assert_eq!(
         bearer(&app, Method::GET, &format!("/orgs/{acme}/members"), &key).await.status,
         StatusCode::UNAUTHORIZED
     );
+    let dave = register(&app, "dave@example.com").await;
+    let accepted =
+        call(&app, Method::POST, "/invitations/accept", Some(json!({ "token": invitation })), &dave).await;
+    assert_eq!(accepted.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrations = false)]

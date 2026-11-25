@@ -21,6 +21,7 @@ x-app-env: &app-env
   APP_MASTER_KEY_FILE: /run/secrets/master_key
   APP_BLIND_INDEX_KEY_FILE: /run/secrets/blind_index_key
   IDENTITY_PASSWORD_PEPPER_FILE: /run/secrets/password_pepper
+  IDENTITY_TURNSTILE_SECRET_FILE: /run/secrets/turnstile_secret
   MAIL_FROM: ${MAIL_FROM:?}
   RESEND_API_KEY_FILE: /run/secrets/resend_api_key
   RESEND_WEBHOOK_SECRET_FILE: /run/secrets/resend_webhook_secret
@@ -154,6 +155,7 @@ services:
     <<: *hardened
     image: ${APP_IMAGE:?}
     command: [serve]
+    stop_grace_period: 40s
     environment: *app-env
     volumes:
       - pg-socket:/var/run/postgresql
@@ -165,6 +167,7 @@ services:
       - master_key
       - blind_index_key
       - password_pepper
+      - turnstile_secret
       - resend_api_key
       - resend_webhook_secret
       - paddle_api_key
@@ -183,8 +186,7 @@ services:
     command: [tunnel, --no-autoupdate, --config, /etc/cloudflared/config.yaml, run]
     volumes: [./cloudflared/config.yaml:/etc/cloudflared/config.yaml:ro]
     secrets: [cloudflared_credentials]
-    networks: [edge]
-    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [edge, ssh]
     deploy:
       replicas: 2
       resources:
@@ -195,6 +197,9 @@ networks:
   edge:
     ipam:
       config: [{ subnet: 172.30.0.0/24 }]
+  ssh:
+    ipam:
+      config: [{ subnet: 172.31.255.0/29, gateway: 172.31.255.1 }]
   backup: {}
 
 volumes:
@@ -216,6 +221,7 @@ secrets:
   blind_index_key: { file: ./secrets/blind_index_key }
   backup_encryption_key: { file: ./secrets/backup_encryption_key }
   password_pepper: { file: ./secrets/password_pepper }
+  turnstile_secret: { file: ./secrets/turnstile_secret }
   resend_api_key: { file: ./secrets/resend_api_key }
   resend_webhook_secret: { file: ./secrets/resend_webhook_secret }
   paddle_api_key: { file: ./secrets/paddle_api_key }

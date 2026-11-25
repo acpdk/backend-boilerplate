@@ -4,7 +4,8 @@ use std::net::IpAddr;
 
 use axum::http::{HeaderMap, Method};
 use kernel::{
-    AppError, AppState, Broadcast, Env, Outbound, RateLimiter, Secret, SharedLimiter, StartupError,
+    AppError, AppState, Broadcast, Env, Generation, Outbound, RateLimiter, Secret, SharedLimiter,
+    StartupError,
 };
 use moka::sync::Cache;
 use serde_json::{Value, json};
@@ -54,11 +55,13 @@ pub(crate) struct Service {
     pub login_failures: SharedLimiter,
     pub account_failures: SharedLimiter,
     pub mfa_attempts: SharedLimiter,
+    mfa_daily: SharedLimiter,
     mail_local: SharedLimiter,
     mail_global: SharedLimiter,
     pub turnstile: Option<Turnstile>,
     pub providers: Vec<Provider>,
     broadcast: Broadcast,
+    pub generation: Generation,
 }
 
 impl Service {
@@ -84,6 +87,13 @@ impl Service {
             .and_then(|builder| builder.rp_name(&product).build())
             .map_err(|_| kernel::ConfigError::Invalid("APP_PUBLIC_ORIGIN"))?;
         let minutes = |n: u64| Duration::from_secs(n * 60);
+        let turnstile = env
+            .secret("IDENTITY_TURNSTILE_SECRET")?
+            .map(|secret| Outbound::new(&[TURNSTILE_HOST]).map(|outbound| Turnstile { secret, outbound }))
+            .transpose()?;
+        if env.production() && turnstile.is_none() {
+            return Err(kernel::ConfigError::Missing("IDENTITY_TURNSTILE_SECRET_FILE").into());
+        }
         let cache_secs: u64 = env.or("IDENTITY_SESSION_CACHE_SECS", 10)?;
         let capacity = if cache_secs == 0 { 0 } else { 100_000 };
         Ok(Self {
@@ -103,14 +113,13 @@ impl Service {
             login_failures: SharedLimiter::new("login", 10, minutes(15)),
             account_failures: SharedLimiter::new("account", 50, minutes(15)),
             mfa_attempts: SharedLimiter::new("mfa", 5, minutes(5)),
+            mfa_daily: SharedLimiter::new("mfa_daily", 30, minutes(1440)),
             mail_local: SharedLimiter::new("mail", 5, minutes(60)),
             mail_global: SharedLimiter::new("mail_global", 20, minutes(60)),
-            turnstile: env
-                .secret("IDENTITY_TURNSTILE_SECRET")?
-                .map(|secret| Outbound::new(&[TURNSTILE_HOST]).map(|outbound| Turnstile { secret, outbound }))
-                .transpose()?,
+            turnstile,
             providers: Provider::all_from_env(env)?,
             broadcast,
+            generation: Generation::default(),
         })
     }
 
@@ -131,12 +140,43 @@ impl Service {
         Ok(())
     }
 
-    pub async fn mail_allowed(&self, state: &AppState, email: &str, bucket: &str) -> Result<bool, AppError> {
-        let local = self.mail_local.record(state, &format!("{email}|{bucket}")).await?;
-        if local > self.mail_local.limit() {
+    pub async fn mail_allowed(&self, state: &AppState, email: &str, ip: IpAddr) -> Result<bool, AppError> {
+        let network = kernel::http::ip_prefix(ip);
+        if self.mail_local.record(state, &format!("{email}|{network}")).await? > self.mail_local.limit() {
             return Ok(false);
         }
-        Ok(self.mail_global.record(state, email).await? <= self.mail_global.limit())
+        if self.mail_global.record(state, email).await? <= self.mail_global.limit() {
+            return Ok(true);
+        }
+        let user = sqlx::query_scalar!(
+            "SELECT id FROM identity.users WHERE email_index = $1",
+            crate::profile::email_index(state, email)?
+        )
+        .fetch_optional(&state.db)
+        .await?;
+        let Some(user_id) = user else {
+            return Ok(false);
+        };
+        let mut tx = kernel::db::user_tx(&state.db, user_id).await?;
+        let known = sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                 SELECT 1 FROM kernel.audit_log WHERE actor_id = $1 AND org_id IS NULL AND ip_prefix = $2
+                   AND action IN ('identity.signup', 'identity.login')
+               ) AS "known!""#,
+            user_id,
+            network
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(known)
+    }
+
+    pub async fn second_factor_attempt(&self, state: &AppState, user_id: uuid::Uuid) -> Result<(), AppError> {
+        let key = user_id.to_string();
+        self.mfa_attempts.hit(state, &key).await?;
+        self.mfa_daily.hit(state, &key).await?;
+        Ok(())
     }
 
     pub fn forget_session(&self, hash: &[u8]) {
@@ -145,12 +185,19 @@ impl Service {
         self.broadcast.send("identity", &key);
     }
 
-    pub fn forget_sessions(&self) {
-        self.evict(None);
-        self.broadcast.send("identity", "*");
+    pub async fn forget_session_on_commit(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        hash: &[u8],
+    ) -> Result<(), AppError> {
+        let key = hex::encode(hash);
+        self.evict(Some(&key));
+        Broadcast::send_on_commit(conn, "identity", &key).await?;
+        Ok(())
     }
 
     pub fn evict(&self, key: Option<&str>) {
+        self.generation.bump();
         match key.and_then(|key| hex::decode(key).ok()) {
             Some(hash) => self.sessions.invalidate(&hash),
             None => self.sessions.invalidate_all(),

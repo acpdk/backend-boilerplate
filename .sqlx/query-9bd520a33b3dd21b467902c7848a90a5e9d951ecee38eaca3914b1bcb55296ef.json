@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO billing.customers (org_id, paddle_customer_id) VALUES ($1, $2)\n             ON CONFLICT (org_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9bd520a33b3dd21b467902c7848a90a5e9d951ecee38eaca3914b1bcb55296ef"
+}

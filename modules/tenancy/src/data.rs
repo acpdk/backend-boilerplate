@@ -140,7 +140,6 @@ async fn erase_user(state: &AppState, user_id: Uuid) -> Result<(), AppError> {
         state.jobs.publish(&mut tx, &OrgDeleted { org_id }).await?;
         tx.commit().await?;
         service(state)?.forget_org(org_id);
-        state.vault()?.shred(org_id).await?;
     }
     Ok(())
 }

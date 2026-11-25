@@ -92,7 +92,8 @@ async fn verifying_from_another_browser_drops_the_signup_password(db: PgPool) {
     app.run_jobs().await;
     let response = verify(&app, "ada@example.com", None).await;
     assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body["password_required"], true);
+    assert_eq!(response.body["login_required"], true);
+    assert!(response.cookie("__Host-session").is_none());
     assert_eq!(login(&app, "ada@example.com", PASSWORD).await.status, StatusCode::UNAUTHORIZED);
 }
 
@@ -114,11 +115,10 @@ async fn emails_follow_the_user_locale(db: PgPool) {
     let message = app.outbox.last_to("lucia@example.com").unwrap();
     assert_eq!(message.subject, "Verifica tu email");
     assert!(message.html.unwrap().contains("lang=\"es\""));
-    let session =
-        post(&app, "/auth/verify-email", json!({ "token": link_token(&app, "lucia@example.com") }), None)
-            .await
-            .cookie("__Host-session")
-            .unwrap();
+    let session = verify(&app, "lucia@example.com", response.cookie("__Host-signup"))
+        .await
+        .cookie("__Host-session")
+        .unwrap();
     assert_eq!(get(&app, "/me", Some(&session)).await.body["locale"], "es");
     let update =
         app.request(Method::PATCH, "/api/v1/me", Some(json!({ "locale": "fr" })), Some(&session)).await;

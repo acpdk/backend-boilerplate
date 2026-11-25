@@ -306,15 +306,12 @@ async fn execute(state: &AppState, job: Claimed) {
     let outcome = match &spec {
         None => Err("unknown job".to_owned()),
         Some(spec) => {
-            let mut handle = tokio::spawn((spec.run)(state.clone(), job.payload));
-            match timeout(JOB_TIMEOUT, &mut handle).await {
+            let mut handle = AbortOnDrop(tokio::spawn((spec.run)(state.clone(), job.payload)));
+            match timeout(JOB_TIMEOUT, &mut handle.0).await {
                 Ok(Ok(Ok(()))) => Ok(()),
                 Ok(Ok(Err(error))) => Err(error.to_string()),
                 Ok(Err(_)) => Err("job panicked".to_owned()),
-                Err(_) => {
-                    handle.abort();
-                    Err("job timed out".to_owned())
-                }
+                Err(_) => Err("job timed out".to_owned()),
             }
         }
     };
@@ -323,6 +320,14 @@ async fn execute(state: &AppState, job: Claimed) {
     let next = next_state(spec.map(|spec| spec.trigger), job.attempts, job.max_attempts, outcome);
     if let Err(error) = finish(&state.db, job.id, next).await {
         tracing::error!(%error, job = %job.name, "job state update failed");
+    }
+}
+
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

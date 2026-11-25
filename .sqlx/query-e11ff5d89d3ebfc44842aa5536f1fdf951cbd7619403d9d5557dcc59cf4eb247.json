@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                 SELECT 1 FROM kernel.audit_log WHERE actor_id = $1 AND org_id IS NULL AND ip_prefix = $2\n                   AND action IN ('identity.signup', 'identity.login')\n               ) AS \"known!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "known!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e11ff5d89d3ebfc44842aa5536f1fdf951cbd7619403d9d5557dcc59cf4eb247"
+}

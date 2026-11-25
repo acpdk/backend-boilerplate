@@ -86,7 +86,7 @@ pub(crate) async fn apply(
     if applied && subscription.status != "canceled" {
         sqlx::query!(
             "INSERT INTO billing.customers (org_id, paddle_customer_id) VALUES ($1, $2)
-             ON CONFLICT (org_id) DO UPDATE SET paddle_customer_id = excluded.paddle_customer_id",
+             ON CONFLICT (org_id) DO NOTHING",
             org_id,
             subscription.customer_id
         )
@@ -132,15 +132,22 @@ pub(crate) async fn reconcile(state: AppState, (): ()) -> Result<(), AppError> {
         return Ok(());
     };
     let mut next = Some("/subscriptions?per_page=200".to_owned());
+    let mut failed = 0_u32;
     while let Some(url) = next.take() {
         let page = paddle.call(Method::GET, &url, None).await?;
         let subscriptions: Vec<Subscription> = serde_json::from_value(page["data"].clone())?;
         for subscription in &subscriptions {
-            apply(&state, subscription, subscription.updated_at).await?;
+            if let Err(error) = apply(&state, subscription, subscription.updated_at).await {
+                tracing::error!(%error, subscription = %subscription.id, "subscription reconcile failed");
+                failed += 1;
+            }
         }
         if page["meta"]["pagination"]["has_more"].as_bool() == Some(true) {
             next = page["meta"]["pagination"]["next"].as_str().map(str::to_owned);
         }
+    }
+    if failed > 0 {
+        return Err(AppError::internal(format!("{failed} subscriptions failed to reconcile")));
     }
     Ok(())
 }

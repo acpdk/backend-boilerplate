@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.permissions, r.builtin, r.permissions AS held FROM tenancy.api_keys k\n                 JOIN tenancy.memberships m ON m.org_id = k.org_id AND m.user_id = k.created_by\n                 JOIN tenancy.roles r ON r.id = m.role_id\n                 WHERE k.id = $1 AND k.org_id = $2 AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "permissions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tenancy.api_keys",
+            "name": "permissions"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "builtin",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenancy.roles",
+            "name": "builtin"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "held",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tenancy.roles",
+            "name": "permissions"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "5debf4b8e3e69a01062fa3682507bb03d80feed8fddafdaf1fbd69469c317d9a"
+}

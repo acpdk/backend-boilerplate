@@ -77,11 +77,12 @@ pub(crate) struct NewNote {
     body: String,
 }
 
-async fn load(state: &AppState, org_id: Uuid) -> Result<Vec<Note>, AppError> {
+async fn load(state: &AppState, org_id: Uuid, limit: Option<i64>) -> Result<Vec<Note>, AppError> {
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let rows = sqlx::query!(
-        "SELECT id, author_id, body_sealed, created_at FROM notes.notes WHERE org_id = $1 ORDER BY created_at DESC LIMIT 100",
-        org_id
+        "SELECT id, author_id, body_sealed, created_at FROM notes.notes WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2",
+        org_id,
+        limit
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -99,7 +100,7 @@ async fn load(state: &AppState, org_id: Uuid) -> Result<Vec<Note>, AppError> {
     responses((status = 200, body = Vec<Note>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(State(state): State<AppState>, member: Member) -> Result<Json<Vec<Note>>, AppError> {
     member.require(NOTES_READ)?;
-    Ok(Json(load(&state, member.org_id).await?))
+    Ok(Json(load(&state, member.org_id, Some(100)).await?))
 }
 
 #[utoipa::path(post, path = "/orgs/{org_id}/notes", tag = "notes", params(("org_id" = Uuid, Path)), request_body = NewNote,
@@ -169,7 +170,7 @@ impl PersonalData for NotesData {
     fn export<'a>(&'a self, state: &'a AppState, subject: Subject) -> DataFuture<'a, Value> {
         Box::pin(async move {
             match subject {
-                Subject::Org(org_id) => Ok(json!(load(state, org_id).await?)),
+                Subject::Org(org_id) => Ok(json!(load(state, org_id, None).await?)),
                 Subject::User(_) => Ok(Value::Null),
             }
         })

@@ -76,10 +76,13 @@ impl Module for Tenancy {
     }
 
     fn jobs(&self) -> Vec<JobSpec> {
-        vec![JobSpec::new(
-            "tenancy.create_personal_org",
-            Trigger::Event(UserRegistered::NAME),
-            orgs::create_personal,
-        )]
+        vec![
+            JobSpec::new(
+                "tenancy.create_personal_org",
+                Trigger::Event(UserRegistered::NAME),
+                orgs::create_personal,
+            ),
+            JobSpec::new("tenancy.shred_org", Trigger::Event(OrgDeleted::NAME), orgs::shred_org),
+        ]
     }
 }

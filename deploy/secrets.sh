@@ -13,7 +13,7 @@ for name in db_superuser_password db_migrator_password db_app_password \
 done
 
 missing=0
-for name in resend_api_key resend_webhook_secret paddle_api_key paddle_webhook_secret \
+for name in resend_api_key resend_webhook_secret paddle_api_key paddle_webhook_secret turnstile_secret \
   r2_access_key_id r2_secret_access_key cloudflared_credentials.json; do
   [ -s "$dir/$name" ] || { echo "missing $dir/$name" >&2; missing=1; }
 done

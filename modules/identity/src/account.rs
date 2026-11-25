@@ -45,6 +45,14 @@ impl Event for UserRegistered {
     const NAME: &'static str = "identity.user_registered";
 }
 
+fn signup_binding(headers: &HeaderMap) -> String {
+    cookies::get(headers, SIGNUP_COOKIE)
+        .filter(|value| {
+            value.len() == 43 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .map_or_else(token::random_token, str::to_owned)
+}
+
 pub fn normalize_email(raw: &str) -> Result<String, AppError> {
     let email = raw.trim().to_lowercase();
     let valid = email.len() <= 254
@@ -219,8 +227,8 @@ pub(crate) async fn signup(
     reject_breached(service.breach_check.as_ref(), &input.password).await?;
     let hash = service.hasher.hash(input.password).await?;
     let new_id = Uuid::now_v7();
-    let binding = token::random_token();
-    let notify = service.mail_allowed(&state, &email, &ClientIp(ip).bucket()).await?;
+    let binding = signup_binding(&headers);
+    let notify = service.mail_allowed(&state, &email, ip).await?;
     let sealed = profile::seal(&state, new_id, &email, &name).await?;
     let mut tx = state.db.begin().await?;
     let created = sqlx::query_scalar!(
@@ -297,11 +305,14 @@ pub(crate) async fn verify_email(
     if !claimed.bound {
         sqlx::query!("DELETE FROM identity.passwords WHERE user_id = $1", user_id).execute(&mut *tx).await?;
         session::revoke_all(&mut tx, service, user_id, None).await?;
+        tx.commit().await?;
+        let body = Json(json!({ "login_required": true }));
+        return Ok((cookies::set(SIGNUP_COOKIE, "", 0), body).into_response());
     }
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, "email_link").await?;
     tx.commit().await?;
-    let body = Json(json!({ "mfa_required": false, "password_required": !claimed.bound }));
+    let body = Json(json!({ "mfa_required": false }));
     Ok((set_cookie(&token, service), cookies::set(SIGNUP_COOKIE, "", 0), body).into_response())
 }
 
@@ -365,8 +376,8 @@ pub(crate) async fn login(
     service.login_failures.reset(&state, &local).await?;
     let mut tx = state.db.begin().await?;
     if !account.verified {
-        let binding = token::random_token();
-        if service.mail_allowed(&state, &email, &ip.bucket()).await? {
+        let binding = signup_binding(&headers);
+        if service.mail_allowed(&state, &email, ip.0).await? {
             let token =
                 issue_token(&mut tx, account.id, VERIFY_EMAIL, Some(&binding), VERIFY_TTL_SECS).await?;
             let link = service.link("verify-email", &token);
@@ -429,7 +440,7 @@ pub(crate) async fn forgot_password(
     let service = service(&state)?;
     service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
-    if service.mail_allowed(&state, &email, &ClientIp(ip).bucket()).await? {
+    if service.mail_allowed(&state, &email, ip).await? {
         let mut conn = state.db.acquire().await?;
         state.jobs.enqueue(&mut conn, SEND_RESET_JOB, &ResetRequest { email }).await?;
     }

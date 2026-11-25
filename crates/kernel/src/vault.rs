@@ -108,6 +108,7 @@ impl Vault {
         if missing.is_empty() {
             return Ok(());
         }
+        let generation = self.shreds.load(Ordering::SeqCst);
         let rows = sqlx::query!(
             "SELECT subject_id, wrapped_key FROM vault.data_keys WHERE subject_id = ANY($1)",
             &missing
@@ -116,6 +117,9 @@ impl Vault {
         .await?;
         for row in rows {
             self.unwrap_key(row.subject_id, &row.wrapped_key)?;
+        }
+        if self.shreds.load(Ordering::SeqCst) != generation {
+            self.keys.invalidate_all();
         }
         Ok(())
     }
@@ -135,13 +139,29 @@ impl Vault {
         self: Arc<Self>,
         mut shutdown: watch::Receiver<bool>,
     ) -> Result<(), sqlx::Error> {
+        while !*shutdown.borrow() {
+            if let Err(error) = self.listen_shreds(&mut shutdown).await {
+                tracing::warn!(%error, "vault key watcher interrupted");
+                self.evict(None);
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    _ = shutdown.changed() => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn listen_shreds(&self, shutdown: &mut watch::Receiver<bool>) -> Result<(), sqlx::Error> {
         let mut listener = PgListener::connect_with(&self.db).await?;
+        listener.eager_reconnect(false);
         listener.listen(SHRED_CHANNEL).await?;
+        self.evict(None);
         while !*shutdown.borrow() {
             tokio::select! {
                 notification = listener.try_recv() => match notification? {
                     Some(notification) => self.evict(Uuid::try_parse(notification.payload()).ok()),
-                    None => self.evict(None),
+                    None => return Err(sqlx::Error::Protocol("listener connection lost".into())),
                 },
                 _ = shutdown.changed() => {}
             }

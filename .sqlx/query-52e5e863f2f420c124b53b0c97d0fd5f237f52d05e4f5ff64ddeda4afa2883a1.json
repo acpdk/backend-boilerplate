@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, author_id, body_sealed, created_at FROM notes.notes WHERE org_id = $1 ORDER BY created_at DESC LIMIT 100",
+  "query": "SELECT id, author_id, body_sealed, created_at FROM notes.notes WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -50,7 +50,8 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
@@ -60,5 +61,5 @@
       false
     ]
   },
-  "hash": "3ff3ce39fa55657292735cfb23c36370df6eec9edde3eb6496cc5cdbfa5eec81"
+  "hash": "52e5e863f2f420c124b53b0c97d0fd5f237f52d05e4f5ff64ddeda4afa2883a1"
 }

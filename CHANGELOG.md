@@ -27,6 +27,16 @@ Second audit:
 - OIDC sign-in reports `mfa_required`; linking a provider keeps the current session and answers `linked: true`.
 - Deployment: `secrets.sh` fails on missing files, the firewall is enabled after the tunnel works, cloudflared runs from its image, the vault backup has its own drill, and CI tools are pinned.
 
+Third audit:
+- The cache broadcast and the vault key watcher survive database blips (reconnect with backoff and reset caches) instead of stopping the process, and keep running until requests and jobs have drained. Session evictions inside a transaction are announced on commit, and every cache ignores values read before an eviction (`kernel::Generation`).
+- Jobs cut off at shutdown are aborted before their claim is released. The app container gets 40 s to stop.
+- Confirming an address from another browser no longer signs that browser in (`login_required: true`). The `__Host-signup` binding is reused instead of overwritten.
+- Production requires Turnstile (`IDENTITY_TURNSTILE_SECRET_FILE`). TOTP and recovery codes are also capped per day. The mail limit is keyed by network prefix, and networks the user signed in from bypass the per-address cap.
+- Invitations stop working when the inviter leaves or loses the role; API key callers are re-checked under lock; invitation acceptance takes the organization lock first.
+- The organization key is shredded by a retried job; export builds skip deleted subjects. Running erasures show as `in_progress` and cannot be requested twice. User exports include privacy requests; the template exports every note.
+- Billing keeps the first Paddle customer of an organization, and reconcile continues past failing subscriptions.
+- SSH reaches the host only from a network that only cloudflared joins; stopping nftables no longer flushes Docker's rules.
+
 Migration note: the `kernel_audit` init migration changed (users can read their own organization-scoped audit rows for exports). Recreate development databases.
 
 ## 0.1.0 - 2026-11-25

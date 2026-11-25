@@ -1,12 +1,17 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
 
-use sqlx::{PgPool, postgres::PgListener};
-use tokio::sync::{mpsc, watch};
+use sqlx::{PgConnection, PgPool, postgres::PgListener};
+use tokio::{
+    sync::{mpsc, watch},
+    time::sleep,
+};
 
 const CHANNEL: &str = "kernel_invalidate";
+const RETRY: Duration = Duration::from_secs(1);
 
 type Handler = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
@@ -41,6 +46,14 @@ impl Broadcast {
         let _ = self.outgoing.send(format!("{topic} {key}"));
     }
 
+    pub async fn send_on_commit(
+        conn: &mut PgConnection,
+        topic: &'static str,
+        key: &str,
+    ) -> Result<(), sqlx::Error> {
+        Self::send_raw(conn, &format!("{topic} {key}")).await
+    }
+
     fn dispatch(&self, message: Option<&str>) {
         let Ok(handlers) = self.handlers.read() else {
             return;
@@ -59,20 +72,51 @@ impl Broadcast {
         let Some(mut outgoing) = self.pending.lock().ok().and_then(|mut pending| pending.take()) else {
             return Ok(());
         };
-        let mut listener = PgListener::connect_with(&db).await?;
+        while !*shutdown.borrow() {
+            if let Err(error) = self.relay(&db, &mut outgoing, &mut shutdown).await {
+                tracing::warn!(%error, "cache broadcast interrupted");
+                self.dispatch(None);
+                tokio::select! {
+                    () = sleep(RETRY) => {}
+                    _ = shutdown.changed() => {}
+                }
+            }
+        }
+        while let Ok(message) = outgoing.try_recv() {
+            let mut conn = db.acquire().await?;
+            Self::send_raw(&mut conn, &message).await?;
+        }
+        Ok(())
+    }
+
+    async fn relay(
+        &self,
+        db: &PgPool,
+        outgoing: &mut mpsc::UnboundedReceiver<String>,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> Result<(), sqlx::Error> {
+        let mut listener = PgListener::connect_with(db).await?;
+        listener.eager_reconnect(false);
         listener.listen(CHANNEL).await?;
+        self.dispatch(None);
         while !*shutdown.borrow() {
             tokio::select! {
                 Some(message) = outgoing.recv() => {
-                    sqlx::query!("SELECT pg_notify($1, $2)", CHANNEL, message).execute(&db).await?;
+                    let mut conn = db.acquire().await?;
+                    Self::send_raw(&mut conn, &message).await?;
                 }
-                notification = listener.try_recv() => {
-                    let notification = notification?;
-                    self.dispatch(notification.as_ref().map(sqlx::postgres::PgNotification::payload));
-                }
+                notification = listener.try_recv() => match notification? {
+                    Some(notification) => self.dispatch(Some(notification.payload())),
+                    None => return Err(sqlx::Error::Protocol("listener connection lost".into())),
+                },
                 _ = shutdown.changed() => {}
             }
         }
+        Ok(())
+    }
+
+    async fn send_raw(conn: &mut PgConnection, message: &str) -> Result<(), sqlx::Error> {
+        sqlx::query!("SELECT pg_notify($1, $2)", CHANNEL, message).execute(conn).await?;
         Ok(())
     }
 }

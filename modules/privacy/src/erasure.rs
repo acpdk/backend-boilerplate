@@ -41,7 +41,9 @@ pub(crate) async fn schedule(
     let request = sqlx::query!(
         "INSERT INTO privacy.requests (user_id, requested_by, kind, status, due_at)
          SELECT $1, $1, 'erasure', 'scheduled', now() + make_interval(secs => $2)
-         WHERE NOT EXISTS (SELECT 1 FROM privacy.requests WHERE user_id = $1 AND kind = 'erasure' AND status = 'scheduled')
+         WHERE NOT EXISTS (
+           SELECT 1 FROM privacy.requests WHERE user_id = $1 AND kind = 'erasure' AND status IN ('scheduled', 'pending')
+         )
          RETURNING id, due_at AS \"due_at!\"",
         user_id,
         service.grace.as_secs_f64()
@@ -73,7 +75,8 @@ pub(crate) async fn status(
 ) -> Result<Json<Value>, AppError> {
     let mut tx = db::user_tx(&state.db, session.user_id).await?;
     let request = sqlx::query!(
-        "SELECT id, due_at FROM privacy.requests WHERE user_id = $1 AND kind = 'erasure' AND status = 'scheduled'",
+        "SELECT id, due_at, status FROM privacy.requests
+         WHERE user_id = $1 AND kind = 'erasure' AND status IN ('scheduled', 'pending')",
         session.user_id
     )
     .fetch_optional(&mut *tx)
@@ -81,7 +84,8 @@ pub(crate) async fn status(
     .ok_or(AppError::NotFound)?;
     tx.commit().await?;
     let due_at = request.due_at.map(|at| at.format(&Rfc3339)).transpose().map_err(AppError::internal)?;
-    Ok(Json(json!({ "id": request.id, "due_at": due_at })))
+    let status = if request.status == "pending" { "in_progress" } else { "scheduled" };
+    Ok(Json(json!({ "id": request.id, "due_at": due_at, "status": status })))
 }
 
 #[utoipa::path(delete, path = "/privacy/erasure", tag = "privacy", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]

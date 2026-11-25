@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{Path, State},
@@ -6,7 +6,7 @@ use axum::{
 };
 use identity::Authenticated;
 use kernel::{
-    AppError, AppState, SharedLimiter,
+    AppError, AppState, Permissions, SharedLimiter,
     audit::{self, Entry},
     db,
     http::Json,
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{
     MEMBERS_INVITE, MEMBERS_READ,
     member::{Member, role_permissions, service},
-    orgs::authority,
+    orgs::{authority, held},
 };
 
 const INVITATION_TTL_SECS: f64 = 604_800.0;
@@ -187,15 +187,32 @@ pub(crate) async fn accept(
     let org_id =
         input.token.split_once('.').and_then(|(org, _)| Uuid::try_parse(org).ok()).ok_or_else(invalid)?;
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
+    sqlx::query_scalar!("SELECT id FROM tenancy.organizations WHERE id = $1 FOR UPDATE", org_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(invalid)?;
     let invitation = sqlx::query!(
         "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()
-         RETURNING email_index, role_id",
+         RETURNING email_index, role_id, invited_by",
         token::hash_token(&input.token),
         org_id
     )
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(invalid)?;
+    let registry = Arc::clone(state.service::<Arc<Permissions>>()?);
+    let role =
+        sqlx::query!("SELECT builtin, permissions FROM tenancy.roles WHERE id = $1", invitation.role_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let granted = role_permissions(&registry, role.builtin.as_deref(), &role.permissions);
+    let inviter = match invitation.invited_by {
+        Some(inviter) => held(&mut tx, &registry, org_id, inviter).await?,
+        None => None,
+    };
+    if !inviter.is_some_and(|inviter| inviter.owner || granted.is_subset_of(inviter.permissions)) {
+        return Err(AppError::Forbidden);
+    }
     let user =
         identity::find_user(&state, &mut tx, session.user_id).await?.ok_or(AppError::Unauthenticated)?;
     if !user.email_verified || state.vault()?.blind_index(&user.email) != invitation.email_index {

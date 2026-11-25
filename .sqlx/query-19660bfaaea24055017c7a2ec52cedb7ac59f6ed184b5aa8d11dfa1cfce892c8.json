@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()\n         RETURNING email_index, role_id",
+  "query": "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()\n         RETURNING email_index, role_id, invited_by",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "role_id"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "invited_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenancy.invitations",
+            "name": "invited_by"
+          }
+        }
       }
     ],
     "parameters": {
@@ -34,8 +45,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "60db9e01122e31c60c7cd15154d8ed5d6d1f570b0f4a64e3f585a7b399b9d5b9"
+  "hash": "19660bfaaea24055017c7a2ec52cedb7ac59f6ed184b5aa8d11dfa1cfce892c8"
 }

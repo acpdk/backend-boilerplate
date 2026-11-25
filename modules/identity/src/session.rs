@@ -33,7 +33,7 @@ pub struct SessionUser {
     pub authenticated_at: OffsetDateTime,
     pub mfa_enabled: bool,
     pub email_verified: bool,
-    token_hash: Vec<u8>,
+    pub(crate) token_hash: Vec<u8>,
 }
 
 impl SessionUser {
@@ -98,9 +98,9 @@ pub(crate) async fn elevate(
         session.session_id,
         token::hash_token(&token)
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    service.forget_session(&session.token_hash);
+    service.forget_session_on_commit(conn, &session.token_hash).await?;
     Ok(token)
 }
 
@@ -110,9 +110,9 @@ pub(crate) async fn refresh_authentication(
     session: &SessionUser,
 ) -> Result<(), AppError> {
     sqlx::query!("UPDATE identity.sessions SET authenticated_at = now() WHERE id = $1", session.session_id)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
-    service.forget_session(&session.token_hash);
+    service.forget_session_on_commit(conn, &session.token_hash).await?;
     Ok(())
 }
 
@@ -127,10 +127,10 @@ pub(crate) async fn revoke_all(
         user_id,
         keep
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
     for hash in hashes {
-        service.forget_session(&hash);
+        service.forget_session_on_commit(conn, &hash).await?;
     }
     Ok(())
 }
@@ -152,6 +152,7 @@ async fn resolve(state: &AppState, token: &str) -> Result<Option<SessionUser>, A
     if let Some(session) = service.sessions.get(&hash) {
         return Ok(Some(session));
     }
+    let ticket = service.generation.ticket();
     let row = sqlx::query!(
         r#"UPDATE identity.sessions AS s SET last_seen_at = now()
            FROM identity.users AS u
@@ -176,7 +177,10 @@ async fn resolve(state: &AppState, token: &str) -> Result<Option<SessionUser>, A
         token_hash: hash.clone(),
     });
     if let Some(session) = &session {
-        service.sessions.insert(hash, session.clone());
+        service.sessions.insert(hash.clone(), session.clone());
+        if service.generation.changed(ticket) {
+            service.sessions.invalidate(&hash);
+        }
     }
     Ok(session)
 }

@@ -6,7 +6,8 @@ use axum::{
 };
 use identity::{Authenticated, SessionUser};
 use kernel::{
-    AppError, AppState, Broadcast, Env, Permission, PermissionSet, Permissions, StartupError, db, token,
+    AppError, AppState, Broadcast, Env, Generation, Permission, PermissionSet, Permissions, StartupError, db,
+    token,
 };
 use moka::sync::Cache;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -103,6 +104,7 @@ pub(crate) struct Service {
     access: Cache<(Uuid, Uuid), Access>,
     keys: Cache<Vec<u8>, (Uuid, Uuid, PermissionSet)>,
     broadcast: Broadcast,
+    generation: Generation,
     pub origin: String,
 }
 
@@ -123,6 +125,7 @@ impl Service {
                 .support_invalidation_closures()
                 .build(),
             broadcast,
+            generation: Generation::default(),
             origin: env.required("APP_PUBLIC_ORIGIN")?,
         })
     }
@@ -140,6 +143,7 @@ impl Service {
     }
 
     pub fn evict(&self, key: Option<&str>, announce: bool) {
+        self.generation.bump();
         let parsed = key.and_then(|key| key.split_once(':'));
         match parsed {
             Some(("a", ids)) => {
@@ -262,6 +266,7 @@ async fn access(
     if let Some(access) = service.access.get(&(org_id, user_id)) {
         return Ok(Some(access));
     }
+    let ticket = service.generation.ticket();
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let row = sqlx::query!(
         "SELECT r.builtin, r.permissions, o.require_mfa, o.require_device_bound_admins
@@ -287,6 +292,9 @@ async fn access(
     });
     if let Some(access) = access {
         service.access.insert((org_id, user_id), access);
+        if service.generation.changed(ticket) {
+            service.access.invalidate(&(org_id, user_id));
+        }
     }
     Ok(access)
 }
@@ -305,6 +313,7 @@ async fn authenticate_key(
     if let Some((cached_org, key_id, permissions)) = service.keys.get(&hash) {
         return if cached_org == org_id { Ok((key_id, permissions)) } else { Err(AppError::Unauthenticated) };
     }
+    let ticket = service.generation.ticket();
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let row = sqlx::query!(
         "UPDATE tenancy.api_keys k SET last_used_at = now()
@@ -322,7 +331,10 @@ async fn authenticate_key(
     let permissions = registry
         .set(row.permissions.iter().map(String::as_str))
         .intersection(role_permissions(registry, row.builtin.as_deref(), &row.held));
-    service.keys.insert(hash, (org_id, row.id, permissions));
+    service.keys.insert(hash.clone(), (org_id, row.id, permissions));
+    if service.generation.changed(ticket) {
+        service.keys.invalidate(&hash);
+    }
     Ok((row.id, permissions))
 }
 
