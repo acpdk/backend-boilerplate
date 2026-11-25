@@ -1,0 +1,210 @@
+use axum::{extract::State, http::StatusCode, response::Response};
+use kernel::{AppError, AppState, http::Json, token};
+use rand::RngExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use totp_rs::{Builder, Secret, Totp};
+use uuid::Uuid;
+
+use crate::{
+    account::{notify_user, session_response},
+    service::service,
+    session::{self, RecentAuth, Session},
+};
+
+const RECOVERY_CODES: usize = 10;
+const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTVWXYZ23456789";
+
+fn totp(secret: Vec<u8>, account: &str, issuer: &str) -> Result<Totp, AppError> {
+    Builder::new()
+        .with_secret(secret)
+        .with_account_name(account)
+        .with_issuer(Some(issuer))
+        .build()
+        .map_err(AppError::internal)
+}
+
+fn now() -> u64 {
+    u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or_default()
+}
+
+fn recovery_code() -> String {
+    let mut rng = rand::rng();
+    let chars: String = (0..10)
+        .map(|_| char::from(RECOVERY_ALPHABET[rng.random_range(0..RECOVERY_ALPHABET.len())]))
+        .collect();
+    format!("{}-{}", &chars[..5], &chars[5..])
+}
+
+fn normalize_code(code: &str) -> String {
+    let compact: String = code.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase();
+    if compact.len() == 10 { format!("{}-{}", &compact[..5], &compact[5..]) } else { compact }
+}
+
+pub(crate) async fn setup(
+    State(state): State<AppState>,
+    RecentAuth(session): RecentAuth,
+) -> Result<Json<Value>, AppError> {
+    let service = service(&state)?;
+    let random: [u8; 20] = rand::rng().random();
+    let bytes = random.to_vec();
+    let secret = Secret::from(random);
+    let email = sqlx::query_scalar!("SELECT email FROM identity.users WHERE id = $1", session.user_id)
+        .fetch_one(&state.db)
+        .await?;
+    let stored = sqlx::query!(
+        "INSERT INTO identity.totp (user_id, secret) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret WHERE identity.totp.confirmed_at IS NULL",
+        session.user_id,
+        bytes
+    )
+    .execute(&state.db)
+    .await?;
+    if stored.rows_affected() == 0 {
+        return Err(AppError::Conflict("two-factor authentication is already enabled".into()));
+    }
+    let url = totp(bytes, &email, &service.product)?.to_url().map_err(AppError::internal)?;
+    Ok(Json(json!({ "otpauth_url": url, "secret": secret.to_base32() })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CodeInput {
+    code: String,
+}
+
+async fn check_totp(state: &AppState, user_id: Uuid, code: &str, confirmed: bool) -> Result<(), AppError> {
+    let service = service(state)?;
+    service.mfa_attempts.hit(&user_id.to_string())?;
+    let row = sqlx::query!(
+        "SELECT t.secret, t.last_step, u.email FROM identity.totp t JOIN identity.users u ON u.id = t.user_id
+         WHERE t.user_id = $1 AND (t.confirmed_at IS NOT NULL) = $2",
+        user_id,
+        confirmed
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(AppError::Unauthenticated)?;
+    let step = totp(row.secret, &row.email, &service.product)?
+        .check(code.trim(), now())
+        .ok_or(AppError::Unauthenticated)?;
+    let step = i64::try_from(step).map_err(AppError::internal)?;
+    let accepted = sqlx::query!(
+        "UPDATE identity.totp SET last_step = $2, confirmed_at = coalesce(confirmed_at, now())
+         WHERE user_id = $1 AND last_step < $2",
+        user_id,
+        step
+    )
+    .execute(&state.db)
+    .await?;
+    if accepted.rows_affected() == 0 {
+        return Err(AppError::Unauthenticated);
+    }
+    service.mfa_attempts.reset(&user_id.to_string());
+    Ok(())
+}
+
+pub(crate) async fn confirm(
+    State(state): State<AppState>,
+    RecentAuth(session): RecentAuth,
+    Json(input): Json<CodeInput>,
+) -> Result<Response, AppError> {
+    check_totp(&state, session.user_id, &input.code, false).await?;
+    let codes: Vec<String> = (0..RECOVERY_CODES).map(|_| recovery_code()).collect();
+    let hashes: Vec<Vec<u8>> = codes.iter().map(|code| token::hash_token(code)).collect();
+    let mut tx = state.db.begin().await?;
+    sqlx::query!("DELETE FROM identity.recovery_codes WHERE user_id = $1", session.user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!(
+        "INSERT INTO identity.recovery_codes (user_id, code_hash) SELECT $1, unnest($2::bytea[])",
+        session.user_id,
+        &hashes
+    )
+    .execute(&mut *tx)
+    .await?;
+    let service = service(&state)?;
+    let token = session::elevate(&mut tx, service, &session).await?;
+    notify_user(
+        &state,
+        &mut tx,
+        session.user_id,
+        "Two-factor authentication enabled",
+        "Two-factor authentication was enabled on your account.",
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(session_response(&token, service, json!({ "recovery_codes": codes })))
+}
+
+pub(crate) async fn disable(
+    State(state): State<AppState>,
+    RecentAuth(session): RecentAuth,
+) -> Result<StatusCode, AppError> {
+    let mut tx = state.db.begin().await?;
+    sqlx::query!("DELETE FROM identity.totp WHERE user_id = $1", session.user_id).execute(&mut *tx).await?;
+    sqlx::query!("DELETE FROM identity.recovery_codes WHERE user_id = $1", session.user_id)
+        .execute(&mut *tx)
+        .await?;
+    notify_user(&state, &mut tx, session.user_id, "Two-factor authentication disabled", "Two-factor authentication was disabled on your account. If this was not you, reset your password now.").await?;
+    tx.commit().await?;
+    service(&state)?.sessions.invalidate_all();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn verify_totp(
+    State(state): State<AppState>,
+    Session(session): Session,
+    Json(input): Json<CodeInput>,
+) -> Result<Response, AppError> {
+    check_totp(&state, session.user_id, &input.code, true).await?;
+    let service = service(&state)?;
+    let mut conn = state.db.acquire().await?;
+    let token = session::elevate(&mut conn, service, &session).await?;
+    Ok(session_response(&token, service, json!({ "mfa_required": false })))
+}
+
+pub(crate) async fn verify_recovery(
+    State(state): State<AppState>,
+    Session(session): Session,
+    Json(input): Json<CodeInput>,
+) -> Result<Response, AppError> {
+    let service = service(&state)?;
+    service.mfa_attempts.hit(&session.user_id.to_string())?;
+    let mut tx = state.db.begin().await?;
+    let remaining = sqlx::query_scalar!(
+        r#"WITH used AS (
+             DELETE FROM identity.recovery_codes WHERE user_id = $1 AND code_hash = $2 RETURNING user_id
+           )
+           SELECT count(*) - 1 AS "remaining!" FROM identity.recovery_codes
+           WHERE user_id = $1 AND EXISTS (SELECT 1 FROM used)"#,
+        session.user_id,
+        token::hash_token(&normalize_code(&input.code))
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if remaining < 0 {
+        return Err(AppError::Unauthenticated);
+    }
+    let token = session::elevate(&mut tx, service, &session).await?;
+    let text = format!("A recovery code was used to sign in. {remaining} codes remain.");
+    notify_user(&state, &mut tx, session.user_id, "Recovery code used", &text).await?;
+    tx.commit().await?;
+    Ok(session_response(
+        &token,
+        service,
+        json!({ "mfa_required": false, "recovery_codes_remaining": remaining }),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_codes_round_trip_through_normalization() {
+        let code = recovery_code();
+        assert_eq!(code.len(), 11);
+        assert_eq!(normalize_code(&code.to_lowercase().replace('-', " ")), code);
+    }
+}

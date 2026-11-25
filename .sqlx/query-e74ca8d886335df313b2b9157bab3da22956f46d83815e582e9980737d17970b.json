@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.passkey, u.email_verified_at IS NOT NULL AS \"verified!\"\n           FROM identity.passkeys p JOIN identity.users u ON u.id = p.user_id\n           WHERE p.credential_id = $1 AND p.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "identity.passkeys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "passkey",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "identity.passkeys",
+            "name": "passkey"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e74ca8d886335df313b2b9157bab3da22956f46d83815e582e9980737d17970b"
+}

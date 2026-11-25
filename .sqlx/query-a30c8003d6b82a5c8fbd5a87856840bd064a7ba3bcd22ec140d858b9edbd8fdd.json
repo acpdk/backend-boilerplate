@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.email, p.hash AS \"hash?\" FROM identity.users u\n           LEFT JOIN identity.passwords p ON p.user_id = u.id WHERE u.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "hash?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.passwords",
+            "name": "hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "a30c8003d6b82a5c8fbd5a87856840bd064a7ba3bcd22ec140d858b9edbd8fdd"
+}

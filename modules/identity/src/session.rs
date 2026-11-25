@@ -1,0 +1,319 @@
+use std::{net::IpAddr, time::Duration};
+
+use axum::{
+    Json,
+    extract::{FromRequestParts, Path, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
+    response::{IntoResponse, Response},
+};
+use kernel::{AppError, AppState, http::ClientIp, token};
+use serde::Serialize;
+use sqlx::PgConnection;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::service::{Service, service};
+
+const COOKIE: &str = "__Host-session";
+const STEP_UP_WINDOW: time::Duration = time::Duration::minutes(10);
+
+#[derive(Debug, Clone)]
+pub struct SessionUser {
+    pub session_id: Uuid,
+    pub user_id: Uuid,
+    pub aal: i16,
+    pub authenticated_at: OffsetDateTime,
+    pub mfa_enabled: bool,
+    pub email_verified: bool,
+    token_hash: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Client {
+    pub user_agent: String,
+    pub ip_prefix: String,
+}
+
+impl Client {
+    pub fn from(headers: &HeaderMap, ip: IpAddr) -> Self {
+        let user_agent = headers
+            .get(header::USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .chars()
+            .take(256)
+            .collect();
+        Self { user_agent, ip_prefix: ip_prefix(ip) }
+    }
+}
+
+fn ip_prefix(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            format!("{a}.{b}.{c}.0/24")
+        }
+        IpAddr::V6(v6) => {
+            let [a, b, c, ..] = v6.segments();
+            format!("{a:x}:{b:x}:{c:x}::/48")
+        }
+    }
+}
+
+pub(crate) async fn create(
+    conn: &mut PgConnection,
+    service: &Service,
+    user_id: Uuid,
+    aal: i16,
+    client: &Client,
+) -> Result<String, AppError> {
+    let token = token::random_token();
+    sqlx::query!(
+        "INSERT INTO identity.sessions (user_id, token_hash, aal, expires_at, user_agent, ip_prefix)
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)",
+        user_id,
+        token::hash_token(&token),
+        aal,
+        service.session_absolute.as_secs_f64(),
+        client.user_agent,
+        client.ip_prefix
+    )
+    .execute(conn)
+    .await?;
+    Ok(token)
+}
+
+pub(crate) async fn elevate(
+    conn: &mut PgConnection,
+    service: &Service,
+    session: &SessionUser,
+) -> Result<String, AppError> {
+    let token = token::random_token();
+    sqlx::query!(
+        "UPDATE identity.sessions SET aal = 2, authenticated_at = now(), token_hash = $2 WHERE id = $1",
+        session.session_id,
+        token::hash_token(&token)
+    )
+    .execute(conn)
+    .await?;
+    service.sessions.invalidate(&session.token_hash);
+    Ok(token)
+}
+
+pub(crate) async fn refresh_authentication(
+    conn: &mut PgConnection,
+    service: &Service,
+    session: &SessionUser,
+) -> Result<(), AppError> {
+    sqlx::query!("UPDATE identity.sessions SET authenticated_at = now() WHERE id = $1", session.session_id)
+        .execute(conn)
+        .await?;
+    service.sessions.invalidate(&session.token_hash);
+    Ok(())
+}
+
+pub(crate) async fn revoke_all(
+    conn: &mut PgConnection,
+    service: &Service,
+    user_id: Uuid,
+    keep: Option<Uuid>,
+) -> Result<(), AppError> {
+    let hashes = sqlx::query_scalar!(
+        "DELETE FROM identity.sessions WHERE user_id = $1 AND id IS DISTINCT FROM $2 RETURNING token_hash",
+        user_id,
+        keep
+    )
+    .fetch_all(conn)
+    .await?;
+    for hash in hashes {
+        service.sessions.invalidate(&hash);
+    }
+    Ok(())
+}
+
+pub(crate) fn set_cookie(token: &str, service: &Service) -> [(header::HeaderName, HeaderValue); 1] {
+    cookie(token, service.session_absolute)
+}
+
+fn cookie(token: &str, max_age: Duration) -> [(header::HeaderName, HeaderValue); 1] {
+    let value =
+        format!("{COOKIE}={token}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax", max_age.as_secs());
+    [(header::SET_COOKIE, HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("")))]
+}
+
+fn token_from(parts: &Parts) -> Option<&str> {
+    parts
+        .headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+async fn resolve(state: &AppState, token: &str) -> Result<Option<SessionUser>, AppError> {
+    let service = service(state)?;
+    let hash = token::hash_token(token);
+    if let Some(session) = service.sessions.get(&hash) {
+        return Ok(Some(session));
+    }
+    let row = sqlx::query!(
+        r#"UPDATE identity.sessions AS s SET last_seen_at = now()
+           FROM identity.users AS u
+           WHERE s.token_hash = $1 AND u.id = s.user_id
+             AND s.expires_at > now() AND s.last_seen_at > now() - make_interval(secs => $2)
+           RETURNING s.id, s.user_id, s.aal, s.authenticated_at,
+             u.email_verified_at IS NOT NULL AS "email_verified!",
+             EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL)
+               AS "mfa_enabled!""#,
+        hash,
+        service.session_idle.as_secs_f64()
+    )
+    .fetch_optional(&state.db)
+    .await?;
+    let session = row.map(|row| SessionUser {
+        session_id: row.id,
+        user_id: row.user_id,
+        aal: row.aal,
+        authenticated_at: row.authenticated_at,
+        mfa_enabled: row.mfa_enabled,
+        email_verified: row.email_verified,
+        token_hash: hash.clone(),
+    });
+    if let Some(session) = &session {
+        service.sessions.insert(hash, session.clone());
+    }
+    Ok(session)
+}
+
+#[derive(Debug, Clone)]
+pub struct Session(pub SessionUser);
+
+impl FromRequestParts<AppState> for Session {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let token = token_from(parts).ok_or(AppError::Unauthenticated)?;
+        resolve(state, token).await?.map(Self).ok_or(AppError::Unauthenticated)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Authenticated(pub SessionUser);
+
+impl FromRequestParts<AppState> for Authenticated {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let Session(session) = Session::from_request_parts(parts, state).await?;
+        if session.mfa_enabled && session.aal < 2 {
+            return Err(AppError::MfaRequired);
+        }
+        Ok(Self(session))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RecentAuth(pub SessionUser);
+
+impl FromRequestParts<AppState> for RecentAuth {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let Authenticated(session) = Authenticated::from_request_parts(parts, state).await?;
+        if OffsetDateTime::now_utc() - session.authenticated_at > STEP_UP_WINDOW {
+            return Err(AppError::StepUpRequired);
+        }
+        Ok(Self(session))
+    }
+}
+
+pub(crate) async fn logout(
+    State(state): State<AppState>,
+    Session(session): Session,
+) -> Result<Response, AppError> {
+    sqlx::query!("DELETE FROM identity.sessions WHERE id = $1", session.session_id)
+        .execute(&state.db)
+        .await?;
+    service(&state)?.sessions.invalidate(&session.token_hash);
+    Ok((StatusCode::NO_CONTENT, cookie("", Duration::ZERO)).into_response())
+}
+
+#[derive(Serialize)]
+pub(crate) struct Device {
+    id: Uuid,
+    current: bool,
+    user_agent: String,
+    ip_prefix: String,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    last_seen_at: OffsetDateTime,
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Authenticated(session): Authenticated,
+) -> Result<Json<Vec<Device>>, AppError> {
+    let devices = sqlx::query_as!(
+        Device,
+        r#"SELECT id, id = $2 AS "current!", user_agent, ip_prefix, created_at, last_seen_at
+           FROM identity.sessions WHERE user_id = $1 AND expires_at > now() ORDER BY last_seen_at DESC"#,
+        session.user_id,
+        session.session_id
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(devices))
+}
+
+pub(crate) async fn revoke(
+    State(state): State<AppState>,
+    Authenticated(session): Authenticated,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, AppError> {
+    let hash = sqlx::query_scalar!(
+        "DELETE FROM identity.sessions WHERE id = $1 AND user_id = $2 RETURNING token_hash",
+        id,
+        session.user_id
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    service(&state)?.sessions.invalidate(&hash);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn revoke_others(
+    State(state): State<AppState>,
+    Authenticated(session): Authenticated,
+) -> Result<StatusCode, AppError> {
+    let mut conn = state.db.acquire().await?;
+    revoke_all(&mut conn, service(&state)?, session.user_id, Some(session.session_id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) fn client(headers: &HeaderMap, ClientIp(ip): ClientIp) -> Client {
+    Client::from(headers, ip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_addresses() {
+        assert_eq!(ip_prefix("203.0.113.77".parse().unwrap()), "203.0.113.0/24");
+        assert_eq!(ip_prefix("2001:db8:abcd:12::1".parse().unwrap()), "2001:db8:abcd::/48");
+    }
+
+    #[test]
+    fn reads_session_cookie() {
+        let request = axum::http::Request::builder()
+            .header(header::COOKIE, "theme=dark; __Host-session=abc123; other=1")
+            .body(())
+            .unwrap();
+        let (parts, ()) = request.into_parts();
+        assert_eq!(token_from(&parts), Some("abc123"));
+    }
+}

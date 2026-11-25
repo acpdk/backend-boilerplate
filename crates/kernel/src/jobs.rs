@@ -4,7 +4,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    sync::{Semaphore, watch},
     task::JoinSet,
     time::{sleep, timeout},
 };
@@ -165,7 +165,11 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
         let idle = claimed.is_empty();
         for job in claimed {
             if let Ok(permit) = Arc::clone(&slots).acquire_owned().await {
-                tasks.spawn(execute(state.clone(), job, permit));
+                let state = state.clone();
+                tasks.spawn(async move {
+                    execute(&state, job).await;
+                    drop(permit);
+                });
             }
         }
         while tasks.try_join_next().is_some() {}
@@ -208,7 +212,21 @@ async fn claim(db: &PgPool, limit: usize) -> Result<Vec<Claimed>, sqlx::Error> {
     .await
 }
 
-async fn execute(state: AppState, job: Claimed, _permit: OwnedSemaphorePermit) {
+pub async fn run_due_jobs(state: &AppState) -> Result<usize, sqlx::Error> {
+    let mut total = 0;
+    loop {
+        let claimed = claim(&state.db, 32).await?;
+        if claimed.is_empty() {
+            return Ok(total);
+        }
+        total += claimed.len();
+        for job in claimed {
+            execute(state, job).await;
+        }
+    }
+}
+
+async fn execute(state: &AppState, job: Claimed) {
     let spec = state.jobs.0.specs.get(job.name.as_str()).cloned();
     let outcome = match &spec {
         None => Err("unknown job".to_owned()),

@@ -3,13 +3,21 @@ use std::time::Duration;
 use axum::Router;
 use sqlx::migrate::Migrator;
 
-use crate::{AppState, JobSpec, Trigger};
+use crate::{AppState, Env, JobSpec, Permission, Services, StartupError, Trigger, mail};
 
 static NO_MIGRATIONS: Migrator = Migrator::DEFAULT;
 static KERNEL_MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
 pub trait Module: Send + Sync + 'static {
     fn name(&self) -> &'static str;
+
+    fn init(&self, _env: &Env, _services: &mut Services) -> Result<(), StartupError> {
+        Ok(())
+    }
+
+    fn permissions(&self) -> &'static [Permission] {
+        &[]
+    }
 
     fn migrations(&self) -> &'static Migrator {
         &NO_MIGRATIONS
@@ -37,7 +45,10 @@ impl Module for Kernel {
     }
 
     fn jobs(&self) -> Vec<JobSpec> {
-        vec![JobSpec::new("kernel.prune_jobs", Trigger::Every(Duration::from_secs(3600)), prune_jobs)]
+        vec![
+            JobSpec::new("kernel.prune_jobs", Trigger::Every(Duration::from_secs(3600)), prune_jobs),
+            JobSpec::new(mail::SEND_MAIL_JOB, Trigger::Manual, mail::send_mail),
+        ]
     }
 }
 

@@ -1,0 +1,259 @@
+#![allow(clippy::unwrap_used)]
+
+use axum::http::{Method, StatusCode};
+use identity::Identity;
+use kernel::testing::{self, TestApp, TestResponse};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const PASSWORD: &str = "quiet violet harbor lamp";
+const ENV: &[(&str, &str)] = &[
+    ("IDENTITY_ARGON2_MEMORY_KIB", "1024"),
+    ("IDENTITY_ARGON2_ITERATIONS", "1"),
+    ("IDENTITY_BREACH_CHECK", "false"),
+    ("IDENTITY_SESSION_CACHE_SECS", "0"),
+];
+
+async fn app(db: PgPool) -> TestApp {
+    testing::app(db, vec![Box::new(Identity)], ENV).await
+}
+
+async fn post(app: &TestApp, path: &str, body: Value, session: Option<&str>) -> TestResponse {
+    app.request(Method::POST, &format!("/api/v1{path}"), Some(body), session).await
+}
+
+async fn get(app: &TestApp, path: &str, session: Option<&str>) -> TestResponse {
+    app.request(Method::GET, &format!("/api/v1{path}"), None, session).await
+}
+
+fn link_token(app: &TestApp, to: &str) -> String {
+    let text = app.outbox.last_to(&to.to_lowercase()).unwrap().text;
+    let start = text.find("#token=").unwrap() + 7;
+    text[start..].split_whitespace().next().unwrap().to_owned()
+}
+
+async fn register(app: &TestApp, email: &str) -> String {
+    let response =
+        post(app, "/auth/signup", json!({ "email": email, "password": PASSWORD, "name": "Ada" }), None).await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+    app.run_jobs().await;
+    let response = post(app, "/auth/verify-email", json!({ "token": link_token(app, email) }), None).await;
+    assert_eq!(response.status, StatusCode::OK);
+    response.cookie("__Host-session").unwrap()
+}
+
+async fn login(app: &TestApp, email: &str, password: &str) -> TestResponse {
+    post(app, "/auth/login", json!({ "email": email, "password": password }), None).await
+}
+
+fn totp_code(secret: &str, offset: i64) -> String {
+    let totp = totp_rs::Builder::new()
+        .with_secret(totp_rs::Secret::try_from_base32(secret).unwrap())
+        .with_account_name("x")
+        .build()
+        .unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() + offset;
+    totp.generate(u64::try_from(now).unwrap()).to_string()
+}
+
+#[sqlx::test(migrations = false)]
+async fn signup_verify_and_profile(db: PgPool) {
+    let app = app(db).await;
+    let session = register(&app, "Ada@Example.com").await;
+    let me = get(&app, "/me", Some(&session)).await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(me.body["email"], "ada@example.com");
+    assert_eq!(me.body["email_verified"], true);
+    assert_eq!(get(&app, "/me", None).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn signup_does_not_reveal_existing_accounts(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let again =
+        post(&app, "/auth/signup", json!({ "email": "ada@example.com", "password": PASSWORD }), None).await;
+    assert_eq!(again.status, StatusCode::ACCEPTED);
+    assert!(again.cookie("__Host-session").is_none());
+    app.run_jobs().await;
+    assert_eq!(app.outbox.last_to("ada@example.com").unwrap().subject, "Sign-up attempt");
+}
+
+#[sqlx::test(migrations = false)]
+async fn rejects_weak_passwords(db: PgPool) {
+    let app = app(db).await;
+    let short =
+        post(&app, "/auth/signup", json!({ "email": "a@example.com", "password": "short" }), None).await;
+    assert_eq!(short.status, StatusCode::BAD_REQUEST);
+    assert_eq!(short.body["type"], "/problems/invalid-request");
+}
+
+#[sqlx::test(migrations = false)]
+async fn login_requires_valid_credentials_and_verified_email(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    assert_eq!(login(&app, "ada@example.com", "wrong password here!").await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(login(&app, "nobody@example.com", PASSWORD).await.status, StatusCode::UNAUTHORIZED);
+    let ok = login(&app, "ada@example.com", PASSWORD).await;
+    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(ok.body["mfa_required"], false);
+    let cookie = ok.headers.get("set-cookie").unwrap().to_str().unwrap().to_owned();
+    assert!(cookie.starts_with("__Host-session="));
+    assert!(cookie.contains("HttpOnly") && cookie.contains("Secure") && cookie.contains("SameSite=Lax"));
+
+    post(&app, "/auth/signup", json!({ "email": "new@example.com", "password": PASSWORD }), None).await;
+    assert_eq!(login(&app, "new@example.com", PASSWORD).await.status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test(migrations = false)]
+async fn locks_account_after_repeated_failures(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    for _ in 0..10 {
+        login(&app, "ada@example.com", "wrong password here!").await;
+    }
+    assert_eq!(login(&app, "ada@example.com", PASSWORD).await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrations = false)]
+async fn logout_and_device_revocation(db: PgPool) {
+    let app = app(db).await;
+    let first = register(&app, "ada@example.com").await;
+    let second = login(&app, "ada@example.com", PASSWORD).await.cookie("__Host-session").unwrap();
+    let devices = get(&app, "/auth/sessions", Some(&first)).await;
+    assert_eq!(devices.body.as_array().unwrap().len(), 2);
+    assert_eq!(devices.body[0]["ip_prefix"], "203.0.113.0/24");
+
+    let revoked = app.request(Method::DELETE, "/api/v1/auth/sessions", None, Some(&first)).await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&app, "/me", Some(&second)).await.status, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(post(&app, "/auth/logout", json!({}), Some(&first)).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&app, "/me", Some(&first)).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn password_reset_revokes_sessions(db: PgPool) {
+    let app = app(db).await;
+    let session = register(&app, "ada@example.com").await;
+    assert_eq!(
+        post(&app, "/auth/password/forgot", json!({ "email": "ghost@example.com" }), None).await.status,
+        StatusCode::ACCEPTED
+    );
+    post(&app, "/auth/password/forgot", json!({ "email": "ada@example.com" }), None).await;
+    app.run_jobs().await;
+    let token = link_token(&app, "ada@example.com");
+    let new_password = "amber window quiet river";
+    let reset =
+        post(&app, "/auth/password/reset", json!({ "token": token, "password": new_password }), None).await;
+    assert_eq!(reset.status, StatusCode::NO_CONTENT);
+    let reused =
+        post(&app, "/auth/password/reset", json!({ "token": token, "password": new_password }), None).await;
+    assert_eq!(reused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(get(&app, "/me", Some(&session)).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(login(&app, "ada@example.com", PASSWORD).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(login(&app, "ada@example.com", new_password).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn sensitive_actions_require_recent_authentication(db: PgPool) {
+    let app = app(db.clone()).await;
+    let session = register(&app, "ada@example.com").await;
+    sqlx::query("UPDATE identity.sessions SET authenticated_at = now() - interval '11 minutes'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let stale = post(&app, "/auth/totp", json!({}), Some(&session)).await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN);
+    assert_eq!(stale.body["type"], "/problems/step-up-required");
+    let reauth = post(&app, "/auth/reauthenticate", json!({ "password": PASSWORD }), Some(&session)).await;
+    assert_eq!(reauth.status, StatusCode::NO_CONTENT);
+    assert_eq!(post(&app, "/auth/totp", json!({}), Some(&session)).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn totp_enrollment_login_and_recovery(db: PgPool) {
+    let app = app(db.clone()).await;
+    let session = register(&app, "ada@example.com").await;
+    let setup = post(&app, "/auth/totp", json!({}), Some(&session)).await;
+    let secret = setup.body["secret"].as_str().unwrap().to_owned();
+    assert!(setup.body["otpauth_url"].as_str().unwrap().starts_with("otpauth://totp/"));
+
+    let confirmed =
+        post(&app, "/auth/totp/confirm", json!({ "code": totp_code(&secret, -30) }), Some(&session)).await;
+    assert_eq!(confirmed.status, StatusCode::OK);
+    let codes: Vec<String> = confirmed.body["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(codes.len(), 10);
+
+    let partial = login(&app, "ada@example.com", PASSWORD).await;
+    assert_eq!(partial.body["mfa_required"], true);
+    let partial = partial.cookie("__Host-session").unwrap();
+    let blocked = get(&app, "/me", Some(&partial)).await;
+    assert_eq!(blocked.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(blocked.body["type"], "/problems/mfa-required");
+
+    let code = totp_code(&secret, 0);
+    let verified = post(&app, "/auth/mfa/totp", json!({ "code": code }), Some(&partial)).await;
+    assert_eq!(verified.status, StatusCode::OK);
+    let full = verified.cookie("__Host-session").unwrap();
+    assert_eq!(get(&app, "/me", Some(&full)).await.status, StatusCode::OK);
+    assert_eq!(get(&app, "/me", Some(&partial)).await.status, StatusCode::UNAUTHORIZED);
+
+    let another = login(&app, "ada@example.com", PASSWORD).await.cookie("__Host-session").unwrap();
+    assert_eq!(
+        post(&app, "/auth/mfa/totp", json!({ "code": code }), Some(&another)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let recovered =
+        post(&app, "/auth/mfa/recovery", json!({ "code": codes[0].to_lowercase() }), Some(&another)).await;
+    assert_eq!(recovered.status, StatusCode::OK);
+    assert_eq!(recovered.body["recovery_codes_remaining"], 9);
+    let third = login(&app, "ada@example.com", PASSWORD).await.cookie("__Host-session").unwrap();
+    assert_eq!(
+        post(&app, "/auth/mfa/recovery", json!({ "code": codes[0] }), Some(&third)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn passkey_ceremonies_start(db: PgPool) {
+    let app = app(db).await;
+    let session = register(&app, "ada@example.com").await;
+    let registration = post(&app, "/auth/passkeys/register/start", json!({}), Some(&session)).await;
+    assert_eq!(registration.status, StatusCode::OK);
+    assert_eq!(registration.body["options"]["publicKey"]["rp"]["id"], "app.example.com");
+    let login = post(&app, "/auth/passkeys/login/start", json!({}), None).await;
+    assert_eq!(login.status, StatusCode::OK);
+    assert!(login.body["ceremony_id"].is_string());
+    let bogus = post(
+        &app,
+        "/auth/passkeys/login/finish",
+        json!({ "ceremony_id": login.body["ceremony_id"], "credential": { "id": "AA", "rawId": "AA", "type": "public-key",
+            "response": { "authenticatorData": "AA", "clientDataJSON": "AA", "signature": "AA", "userHandle": "AA" },
+            "extensions": {} } }),
+        None,
+    )
+    .await;
+    assert_eq!(bogus.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn rejects_cross_site_cookie_requests(db: PgPool) {
+    let app = app(db).await;
+    let session = register(&app, "ada@example.com").await;
+    let response = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/logout",
+            None,
+            Some(format!("__Host-session={session}")),
+            &[("sec-fetch-site", "cross-site")],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+}

@@ -4,6 +4,9 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "rsa is only used by webauthn-rs to verify public-key signatures; the Marvin attack targets private-key operations. Remove once crypto-glue releases on rsa 0.10.0." },
+]
 
 [licenses]
 version = 2
@@ -14,6 +17,10 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT-0",
+    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

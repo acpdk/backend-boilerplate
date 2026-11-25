@@ -14,6 +14,7 @@ x-app-env: &app-env
   APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?}
   APP_DATABASE_URL: postgres://app@localhost/app?host=/var/run/postgresql
   APP_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+  IDENTITY_PASSWORD_PEPPER_FILE: /run/secrets/password_pepper
 
 services:
   postgres:
@@ -64,7 +65,7 @@ services:
     command: [serve]
     environment: *app-env
     volumes: [pg-socket:/var/run/postgresql]
-    secrets: [db_app_password]
+    secrets: [db_app_password, password_pepper]
     networks: [edge]
     deploy:
       replicas: 2
@@ -98,4 +99,5 @@ secrets:
   db_superuser_password: { file: ./secrets/db_superuser_password }
   db_migrator_password: { file: ./secrets/db_migrator_password }
   db_app_password: { file: ./secrets/db_app_password }
+  password_pepper: { file: ./secrets/password_pepper }
   cloudflared_credentials: { file: ./secrets/cloudflared_credentials.json }

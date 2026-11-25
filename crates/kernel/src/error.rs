@@ -15,8 +15,12 @@ pub enum AppError {
     Invalid(String),
     #[error("unauthenticated")]
     Unauthenticated,
+    #[error("second factor required")]
+    MfaRequired,
     #[error("forbidden")]
     Forbidden,
+    #[error("recent authentication required")]
+    StepUpRequired,
     #[error("not found")]
     NotFound,
     #[error("conflict: {0}")]
@@ -40,7 +44,11 @@ impl AppError {
         match self {
             Self::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid-request", "Invalid request"),
             Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated", "Authentication required"),
+            Self::MfaRequired => (StatusCode::UNAUTHORIZED, "mfa-required", "Second factor required"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Forbidden"),
+            Self::StepUpRequired => {
+                (StatusCode::FORBIDDEN, "step-up-required", "Recent authentication required")
+            }
             Self::NotFound => (StatusCode::NOT_FOUND, "not-found", "Not found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict", "Conflict"),
             Self::PayloadTooLarge => {
@@ -129,6 +137,14 @@ pub enum StartupError {
     Metrics(#[from] metrics_exporter_prometheus::BuildError),
     #[error("duplicate job name {0}")]
     DuplicateJob(&'static str),
+    #[error("duplicate permission {0}")]
+    DuplicatePermission(&'static str),
+    #[error("{0} permissions declared, the maximum is 128")]
+    TooManyPermissions(usize),
+    #[error("missing service: {0}")]
+    MissingService(&'static str),
+    #[error("http client: {0}")]
+    HttpClient(#[from] reqwest::Error),
     #[error("duplicate migration version {0}")]
     DuplicateMigration(i64),
     #[error("unknown command {0}")]

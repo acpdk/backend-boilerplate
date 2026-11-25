@@ -1,4 +1,4 @@
-use std::{env, fs, net::SocketAddr, str::FromStr, time::Duration};
+use std::{env, fmt, fs, net::SocketAddr, str::FromStr, sync::Arc, time::Duration};
 
 use url::Url;
 
@@ -53,12 +53,7 @@ pub enum ConfigError {
 }
 
 impl Config {
-    pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_source(|key| env::var(key).ok())
-    }
-
-    pub fn from_source(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let source = Source(get);
+    pub fn from_env(source: &Env) -> Result<Self, ConfigError> {
         let environment: Environment = source.required("APP_ENV")?;
         let production = environment == Environment::Production;
         let public_origin = origin(&source.required::<String>("APP_PUBLIC_ORIGIN")?, production)?;
@@ -77,7 +72,7 @@ impl Config {
             metrics_addr: source.or("APP_METRICS_ADDR", SocketAddr::from(([0, 0, 0, 0], 9090)))?,
             public_origin,
             database_url,
-            database_password: source.secret("APP_DATABASE_PASSWORD", production)?,
+            database_password: source.secret("APP_DATABASE_PASSWORD")?,
             database_max_connections: source.or("APP_DATABASE_MAX_CONNECTIONS", 16)?,
             request_timeout: Duration::from_millis(source.or("APP_REQUEST_TIMEOUT_MS", 10_000)?),
             body_limit: source.or("APP_BODY_LIMIT_BYTES", 1_048_576)?,
@@ -100,30 +95,55 @@ fn origin(value: &str, production: bool) -> Result<String, ConfigError> {
     Ok(url.origin().ascii_serialization())
 }
 
-struct Source<F>(F);
+type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
 
-impl<F: Fn(&str) -> Option<String>> Source<F> {
-    fn optional<T: FromStr>(&self, key: &'static str) -> Result<Option<T>, ConfigError> {
+#[derive(Clone)]
+pub struct Env(Arc<Lookup>);
+
+impl Env {
+    #[must_use]
+    pub fn process() -> Self {
+        Self::new(|key| env::var(key).ok())
+    }
+
+    pub fn new(get: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(get))
+    }
+
+    #[must_use]
+    pub fn production(&self) -> bool {
+        (self.0)("APP_ENV").as_deref() == Some("production")
+    }
+
+    pub fn optional<T: FromStr>(&self, key: &'static str) -> Result<Option<T>, ConfigError> {
         (self.0)(key).map(|value| value.parse().map_err(|_| ConfigError::Invalid(key))).transpose()
     }
 
-    fn required<T: FromStr>(&self, key: &'static str) -> Result<T, ConfigError> {
+    pub fn required<T: FromStr>(&self, key: &'static str) -> Result<T, ConfigError> {
         self.optional(key)?.ok_or(ConfigError::Missing(key))
     }
 
-    fn or<T: FromStr>(&self, key: &'static str, default: T) -> Result<T, ConfigError> {
+    pub fn or<T: FromStr>(&self, key: &'static str, default: T) -> Result<T, ConfigError> {
         Ok(self.optional(key)?.unwrap_or(default))
     }
 
-    fn secret(&self, key: &'static str, production: bool) -> Result<Option<Secret>, ConfigError> {
+    pub fn secret(&self, key: &'static str) -> Result<Option<Secret>, ConfigError> {
         if let Some(path) = (self.0)(&format!("{key}_FILE")) {
             let value = fs::read_to_string(path).map_err(|error| ConfigError::SecretFile(key, error))?;
             return Ok(Some(Secret::new(value.trim_end_matches(['\r', '\n']).to_owned())));
         }
         match (self.0)(key) {
-            Some(_) if production => Err(ConfigError::Insecure(key, "secrets must be read from _FILE")),
+            Some(_) if self.production() => {
+                Err(ConfigError::Insecure(key, "secrets must be read from _FILE"))
+            }
             value => Ok(value.map(Secret::new)),
         }
+    }
+}
+
+impl fmt::Debug for Env {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Env")
     }
 }
 
@@ -136,7 +156,7 @@ mod tests {
     fn load(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
         let map: HashMap<String, String> =
             pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-        Config::from_source(|key| map.get(key).cloned())
+        Config::from_env(&Env::new(move |key| map.get(key).cloned()))
     }
 
     const BASE: [(&str, &str); 2] = [
@@ -207,7 +227,7 @@ mod tests {
             .map(|(k, v)| (k, v.to_owned()))
             .chain([("APP_DATABASE_PASSWORD_FILE", file)])
             .collect();
-        let config = Config::from_source(|key| map.get(key).cloned()).unwrap();
+        let config = Config::from_env(&Env::new(move |key| map.get(key).cloned())).unwrap();
         assert_eq!(config.database_password.unwrap().expose(), "s3cret");
         fs::remove_file(path).unwrap();
     }

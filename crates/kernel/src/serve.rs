@@ -8,7 +8,11 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{AppState, Config, Jobs, Module, StartupError, db, http, jobs, telemetry};
+use sqlx::PgPool;
+
+use crate::{
+    AppState, Config, Env, Jobs, Module, Permissions, Services, StartupError, db, http, jobs, mail, telemetry,
+};
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 
@@ -19,13 +23,32 @@ pub async fn migrate(config: Config, modules: &[Box<dyn Module>]) -> Result<(), 
     Ok(())
 }
 
-pub async fn serve(config: Config, modules: &[Box<dyn Module>]) -> Result<(), StartupError> {
-    let metrics = telemetry::init_metrics()?;
-    let state = AppState {
-        db: db::connect(&config).await?,
+pub fn assemble(
+    config: Config,
+    env: &Env,
+    db: PgPool,
+    modules: &[Box<dyn Module>],
+    mut services: Services,
+) -> Result<AppState, StartupError> {
+    services.insert(Arc::new(Permissions::new(modules.iter().flat_map(|module| module.permissions()))?));
+    for module in modules {
+        module.init(env, &mut services)?;
+    }
+    if services.get::<mail::MailerService>().is_none() {
+        services.insert(mail::fallback(config.environment).ok_or(StartupError::MissingService("mailer"))?);
+    }
+    Ok(AppState {
+        db,
         jobs: Jobs::new(modules.iter().flat_map(|module| module.jobs()))?,
         config: Arc::new(config),
-    };
+        services: Arc::new(services),
+    })
+}
+
+pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Result<(), StartupError> {
+    let metrics = telemetry::init_metrics()?;
+    let db = db::connect(&config).await?;
+    let state = assemble(config, env, db, modules, Services::default())?;
     let (stop, stopped) = watch::channel(false);
 
     let metrics_router = Router::new().route("/metrics", get(move || async move { metrics.render() }));

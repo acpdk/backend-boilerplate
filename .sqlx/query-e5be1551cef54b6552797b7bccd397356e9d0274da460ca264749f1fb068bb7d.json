@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE identity.sessions AS s SET last_seen_at = now()\n           FROM identity.users AS u\n           WHERE s.token_hash = $1 AND u.id = s.user_id\n             AND s.expires_at > now() AND s.last_seen_at > now() - make_interval(secs => $2)\n           RETURNING s.id, s.user_id, s.aal, s.authenticated_at,\n             u.email_verified_at IS NOT NULL AS \"email_verified!\",\n             EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL)\n               AS \"mfa_enabled!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "aal",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "aal"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "authenticated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "authenticated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "email_verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "mfa_enabled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "e5be1551cef54b6552797b7bccd397356e9d0274da460ca264749f1fb068bb7d"
+}

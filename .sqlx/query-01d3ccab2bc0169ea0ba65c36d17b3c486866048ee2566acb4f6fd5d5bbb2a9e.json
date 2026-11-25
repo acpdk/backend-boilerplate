@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE identity.sessions SET authenticated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "01d3ccab2bc0169ea0ba65c36d17b3c486866048ee2566acb4f6fd5d5bbb2a9e"
+}
