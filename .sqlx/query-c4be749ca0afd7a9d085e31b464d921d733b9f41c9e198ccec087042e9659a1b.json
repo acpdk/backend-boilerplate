@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO kernel.jobs (name, payload) SELECT unnest($1::text[]), $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c4be749ca0afd7a9d085e31b464d921d733b9f41c9e198ccec087042e9659a1b"
+}

@@ -1,0 +1,70 @@
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use axum::{Router, routing::get};
+use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
+    sync::watch,
+    time::timeout,
+};
+
+use crate::{AppState, Config, Jobs, Module, StartupError, db, http, jobs, telemetry};
+
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
+
+pub async fn migrate(config: Config, modules: &[Box<dyn Module>]) -> Result<(), StartupError> {
+    let db = db::connect(&config).await?;
+    db::migrator(modules)?.run(&db).await?;
+    tracing::info!("migrations applied");
+    Ok(())
+}
+
+pub async fn serve(config: Config, modules: &[Box<dyn Module>]) -> Result<(), StartupError> {
+    let metrics = telemetry::init_metrics()?;
+    let state = AppState {
+        db: db::connect(&config).await?,
+        jobs: Jobs::new(modules.iter().flat_map(|module| module.jobs()))?,
+        config: Arc::new(config),
+    };
+    let (stop, stopped) = watch::channel(false);
+
+    let metrics_router = Router::new().route("/metrics", get(move || async move { metrics.render() }));
+    let metrics_listener = TcpListener::bind(state.config.metrics_addr).await?;
+    let metrics_server = axum::serve(metrics_listener, metrics_router)
+        .with_graceful_shutdown(wait(stopped.clone()))
+        .into_future();
+
+    let app = http::router(state.clone(), modules).into_make_service_with_connect_info::<SocketAddr>();
+    let listener = TcpListener::bind(state.config.http_addr).await?;
+    tracing::info!(addr = %state.config.http_addr, "listening");
+    let http_server = axum::serve(listener, app).with_graceful_shutdown(wait(stopped.clone())).into_future();
+
+    let worker = tokio::spawn(jobs::run_worker(state, stopped));
+    let servers = tokio::spawn(async move { tokio::try_join!(http_server, metrics_server) });
+
+    terminated().await;
+    tracing::info!("shutting down");
+    let _ = stop.send(true);
+    match timeout(SHUTDOWN_GRACE, async { (servers.await, worker.await) }).await {
+        Ok((Ok(Err(error)), _)) => return Err(error.into()),
+        Ok((_, Ok(Err(error)))) => return Err(error.into()),
+        Err(_) => tracing::warn!("shutdown grace period exceeded"),
+        Ok(_) => {}
+    }
+    Ok(())
+}
+
+async fn wait(mut stopped: watch::Receiver<bool>) {
+    let _ = stopped.wait_for(|stopped| *stopped).await;
+}
+
+async fn terminated() {
+    let Ok(mut sigterm) = signal(SignalKind::terminate()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = sigterm.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}

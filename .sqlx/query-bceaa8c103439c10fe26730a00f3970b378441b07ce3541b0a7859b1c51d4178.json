@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM kernel.jobs WHERE state IN ('done', 'dead') AND finished_at < now() - interval '14 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "bceaa8c103439c10fe26730a00f3970b378441b07ce3541b0a7859b1c51d4178"
+}

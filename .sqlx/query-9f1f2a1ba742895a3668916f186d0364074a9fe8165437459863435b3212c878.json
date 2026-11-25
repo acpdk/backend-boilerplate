@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO kernel.jobs (name, scheduled) SELECT unnest($1::text[]), true\n             ON CONFLICT (name) WHERE scheduled DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9f1f2a1ba742895a3668916f186d0364074a9fe8165437459863435b3212c878"
+}

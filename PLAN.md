@@ -55,6 +55,7 @@ Exact versions are pinned at scaffold time with `cargo add` and locked in `Cargo
 | TOTP | `totp-rs` |
 | OAuth / OIDC | `openidconnect` (Authorization Code + PKCE) |
 | Crypto | `aes-gcm` (AES-256-GCM), `hmac` + `sha2`, `rand` |
+| Time | `time` (`chrono` is flagged unmaintained by RUSTSEC-2026-0543) |
 | In-process cache | `moka` |
 | Templates | `askama` |
 | Errors | `thiserror` |
@@ -115,26 +116,29 @@ Modules never query another module's schema. They interact through:
 
 ### 4.3 Module contract
 
-The only extension point. Kept deliberately small.
+The only extension point. Kept deliberately small. Implemented in phase 1:
 
 ```rust
 pub trait Module: Send + Sync + 'static {
     fn name(&self) -> &'static str;
-    fn migrations(&self) -> Migrator;
+    fn migrations(&self) -> &'static Migrator;
     fn routes(&self) -> Router<AppState>;
-    fn permissions(&self) -> &'static [Permission];
-    fn subscriptions(&self) -> Vec<Subscription>;
-    fn schedules(&self) -> Vec<Schedule>;
-    fn personal_data(&self) -> Option<Arc<dyn PersonalData>>;
+    fn jobs(&self) -> Vec<JobSpec>;
 }
 
-#[async_trait]
-pub trait PersonalData: Send + Sync {
-    fn declaration(&self) -> &'static DataDeclaration;
-    async fn export(&self, tx: &mut Tx, subject: SubjectId) -> Result<serde_json::Value>;
-    async fn erase(&self, tx: &mut Tx, subject: SubjectId) -> Result<()>;
+pub enum Trigger {
+    Manual,
+    Event(&'static str),
+    Every(Duration),
 }
 ```
+
+A `JobSpec` covers event subscriptions, background jobs and schedules through its `Trigger`, so one method replaces three.
+
+Added in later phases, always as methods with defaults so existing modules keep compiling:
+
+- `fn permissions(&self) -> &'static [Permission]` (phase 2)
+- `fn personal_data(&self) -> Option<Arc<dyn PersonalData>>` (phase 5), where `PersonalData` exposes `declaration`, `export` and `erase`
 
 Every method except `name` has a default implementation returning empty, so a minimal module is a handful of lines.
 
@@ -400,16 +404,11 @@ Driven by OWASP A03:2025 and the August 2026 `arrayref` / `proc-macro1` crates.i
 
 ### 8.1 Host (Debian 13)
 
-- `nftables`: drop all inbound traffic. The VPS has no open port, SSH included.
-- Admin access via `cloudflared access ssh` behind Cloudflare Access with hardware-key MFA.
-- Egress allowlist in the `DOCKER-USER` chain:
-  - Cloudflare
-  - Paddle API
-  - Resend API
-  - HIBP
-  - OAuth providers
-  - Cloudflare R2 (backups)
-  - Debian mirrors
+- `nftables` (`deploy/host/nftables.conf`): drop all inbound traffic. The VPS has no public port, SSH included. The ruleset lives in its own table so Docker's rules stay intact.
+- Admin SSH goes through the tunnel (`ssh.example.com` → `host.docker.internal:22`) behind Cloudflare Access with hardware-key MFA; nftables accepts port 22 only from Docker networks. The provider's web console is the break-glass path.
+- Egress control by network isolation instead of an IP allowlist (Paddle, Resend and Cloudflare sit behind CDNs whose IPs change):
+  - `postgres` and `migrate` run with `network_mode: none`.
+  - `app` reaches the internet only through the shared outbound HTTP client, which refuses any host not in its configured allowlist (added with the first outbound integration in phase 3).
 - `unattended-upgrades` for security updates; kernel live patching where the provider allows it.
 - sysctl hardening; swap disabled or `vm.swappiness=1`; huge pages for PostgreSQL.
 - Disk encryption at rest if the provider supports it.
@@ -420,12 +419,12 @@ Driven by OWASP A03:2025 and the August 2026 `arrayref` / `proc-macro1` crates.i
 |---|---|---|
 | `app` ×2 | `gcr.io/distroless/cc-debian13` + static binary | non-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`, CPU/memory limits |
 | `migrate` | same image, `server migrate` | one-shot, runs before `app`, uses `migrator` role |
-| `postgres` | `postgres:18` (Debian trixie) | internal network only, no egress, Unix socket shared with `app` via volume, `scram-sha-256`, data checksums |
-| `vault-db` | `postgres:18` | separate instance for key material, separate backup retention |
-| `cloudflared` ×2 | `cloudflare/cloudflared` | QUIC, tunnel token as Docker secret |
-| `backup` | WAL-G | continuous WAL archiving + nightly base backup to R2, client-side encrypted |
+| `postgres` | `postgres:18` (Debian trixie) | `network_mode: none`, TCP disabled, Unix socket shared with `app` via volume, `scram-sha-256` even for local connections, data checksums |
+| `vault-db` | `postgres:18` | separate instance for key material, separate backup retention (phase 5) |
+| `cloudflared` ×2 | `cloudflare/cloudflared` | QUIC, locally managed tunnel, credentials as Docker secret, ingress rules versioned in `deploy/cloudflared/config.yaml` |
+| `backup` | WAL-G | continuous WAL archiving + nightly base backup to R2, client-side encrypted (phase 5) |
 
-Secrets are mounted from `/run/secrets` with mode `0400`. Nothing sensitive goes in environment variables.
+Secrets are files in `deploy/secrets/` (directory `0700`, root-owned), generated by `deploy/secrets.sh` and mounted at `/run/secrets`. Nothing sensitive goes in environment variables; production refuses to start otherwise.
 
 ### 8.3 Cloudflare
 
@@ -474,7 +473,7 @@ Secrets are mounted from `/run/secrets` with mode `0400`. Nothing sensitive goes
 
 ### 9.3 Application
 
-- Release profile: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` in the binary, `opt-level = 3`, `target-cpu` set to the VPS microarchitecture.
+- Release profile: `lto = "fat"`, `codegen-units = 1`, unwinding panics kept so a handler panic becomes a 500 instead of a crash, `opt-level = 3`, `target-cpu` set to the VPS microarchitecture.
 - `mimalloc` global allocator.
 - Hot path without I/O: session, permissions bitset and entitlements served from `moka`, invalidated via `LISTEN/NOTIFY`.
 - CPU-heavy work (Argon2, ZIP export, crypto bulk) in `spawn_blocking`, behind semaphores.
@@ -566,11 +565,13 @@ Each phase ends with green CI and a tagged release.
 ### Phase 1 — Foundation
 - Workspace, toolchain, lints, release profile, `deny.toml`, cargo-vet
 - `kernel`: config, `AppError`, `AppState`, `Module` trait, DB helpers, `tenant_tx`, middleware stack, jobs and events, health endpoints, metrics, tracing
-- `server` with `serve`, `migrate`, `ropa` subcommands
+- `server` with `serve` and `migrate` subcommands
 - `deploy/`: compose, cloudflared, PostgreSQL config, host scripts
 - CI pipeline (all PR gates)
 
 Exit: `docker compose up` serves `/livez` through the tunnel; a sample job runs end to end.
+
+Status: done. Verified locally: 29 tests (including RLS isolation and job queue end to end), clippy pedantic clean, cargo-deny/audit/vet and zizmor clean, production compose stack healthy with 2 replicas. The tunnel itself needs real Cloudflare credentials and is verified on the first VPS deploy.
 
 ### Phase 2 — Identity and tenancy
 - Users, password auth, email verification, reset, sessions, device management
@@ -595,6 +596,7 @@ Exit: sandbox checkout grants entitlements; replayed and out-of-order webhooks a
 - Field encryption, `vault`, blind index, crypto-shredding
 - Consents, GPC, user and org export, erasure with grace period, retention jobs, RoPA
 - Audit log and security alerts
+- `vault-db`, WAL-G backups to R2 (EU jurisdiction), restore drill, `server ropa`
 
 Exit: erasure test proves data unreadable after DEK deletion; export contains every declared category.
 

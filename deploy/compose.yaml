@@ -1,0 +1,101 @@
+name: backend
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-app-env: &app-env
+  APP_ENV: production
+  APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?}
+  APP_DATABASE_URL: postgres://app@localhost/app?host=/var/run/postgresql
+  APP_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+
+services:
+  postgres:
+    image: postgres:18-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
+    restart: unless-stopped
+    network_mode: none
+    security_opt: [no-new-privileges:true]
+    shm_size: 1g
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_superuser_password
+    volumes:
+      - pg-data:/var/lib/postgresql
+      - pg-socket:/var/run/postgresql
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    secrets: [db_superuser_password, db_migrator_password, db_app_password]
+    healthcheck:
+      test: [CMD, pg_isready, -h, /var/run/postgresql, -d, app]
+      interval: 5s
+      retries: 12
+
+  migrate:
+    <<: *hardened
+    image: ${APP_IMAGE:?}
+    command: [migrate]
+    restart: "no"
+    network_mode: none
+    environment:
+      <<: *app-env
+      APP_DATABASE_URL: postgres://migrator@localhost/app?host=/var/run/postgresql
+      APP_DATABASE_PASSWORD_FILE: /run/secrets/db_migrator_password
+    volumes: [pg-socket:/var/run/postgresql]
+    secrets: [db_migrator_password]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  app:
+    <<: *hardened
+    image: ${APP_IMAGE:?}
+    command: [serve]
+    environment: *app-env
+    volumes: [pg-socket:/var/run/postgresql]
+    secrets: [db_app_password]
+    networks: [edge]
+    deploy:
+      replicas: 2
+      resources:
+        limits: { cpus: "2", memory: 1g }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  cloudflared:
+    <<: *hardened
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    command: [tunnel, --no-autoupdate, --config, /etc/cloudflared/config.yaml, run]
+    volumes: [./cloudflared/config.yaml:/etc/cloudflared/config.yaml:ro]
+    secrets: [cloudflared_credentials]
+    networks: [edge]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    deploy:
+      replicas: 2
+      resources:
+        limits: { cpus: "1", memory: 256m }
+    depends_on: [app]
+
+networks:
+  edge: {}
+
+volumes:
+  pg-data: {}
+  pg-socket: {}
+
+secrets:
+  db_superuser_password: { file: ./secrets/db_superuser_password }
+  db_migrator_password: { file: ./secrets/db_migrator_password }
+  db_app_password: { file: ./secrets/db_app_password }
+  cloudflared_credentials: { file: ./secrets/cloudflared_credentials.json }

@@ -1,0 +1,29 @@
+tunnel: TUNNEL_ID
+credentials-file: /run/secrets/cloudflared_credentials
+protocol: quic
+no-autoupdate: true
+
+originRequest:
+  connectTimeout: 5s
+  keepAliveConnections: 256
+  keepAliveTimeout: 90s
+  http2Origin: true
+
+ingress:
+  - hostname: origin.example.com
+    service: http://app:8080
+    originRequest:
+      access:
+        required: true
+        teamName: TEAM_NAME
+        audTag: [ORIGIN_AUD_TAG]
+  - hostname: admin.example.com
+    service: http://app:8080
+    originRequest:
+      access:
+        required: true
+        teamName: TEAM_NAME
+        audTag: [ADMIN_AUD_TAG]
+  - hostname: ssh.example.com
+    service: ssh://host.docker.internal:22
+  - service: http_status:404
