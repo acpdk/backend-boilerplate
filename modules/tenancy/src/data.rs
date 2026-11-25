@@ -74,25 +74,60 @@ async fn export_org(state: &AppState, org_id: Uuid) -> Result<Value, AppError> {
     }))
 }
 
-async fn sole_owned(state: &AppState, user_id: Uuid) -> Result<Vec<String>, AppError> {
+async fn owned_orgs(state: &AppState, user_id: Uuid) -> Result<Vec<Uuid>, AppError> {
     let mut tx = db::user_tx(&state.db, user_id).await?;
-    let names = sqlx::query_scalar!(
-        "SELECT o.name FROM tenancy.organizations o
-         JOIN tenancy.memberships m ON m.org_id = o.id AND m.user_id = $1
+    let orgs = sqlx::query_scalar!(
+        "SELECT m.org_id FROM tenancy.memberships m
          JOIN tenancy.roles r ON r.id = m.role_id AND r.builtin = 'owner'
-         WHERE o.personal_owner IS NULL
-           AND (SELECT count(*) FROM tenancy.memberships m2 JOIN tenancy.roles r2 ON r2.id = m2.role_id
-                WHERE m2.org_id = o.id AND r2.builtin = 'owner') = 1",
+         JOIN tenancy.organizations o ON o.id = m.org_id AND o.personal_owner IS NULL
+         WHERE m.user_id = $1",
         user_id
     )
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok(orgs)
+}
+
+async fn sole_owner(conn: &mut sqlx::PgConnection, org_id: Uuid) -> Result<Option<String>, AppError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT o.name FROM tenancy.organizations o WHERE o.id = $1
+           AND (SELECT count(*) FROM tenancy.memberships m JOIN tenancy.roles r ON r.id = m.role_id
+                WHERE m.org_id = o.id AND r.builtin = 'owner') = 1",
+        org_id
+    )
+    .fetch_optional(conn)
+    .await?)
+}
+
+async fn sole_owned(state: &AppState, user_id: Uuid) -> Result<Vec<String>, AppError> {
+    let mut names = Vec::new();
+    for org_id in owned_orgs(state, user_id).await? {
+        let mut tx = db::tenant_tx(&state.db, org_id).await?;
+        names.extend(sole_owner(&mut tx, org_id).await?);
+        tx.commit().await?;
+    }
     Ok(names)
 }
 
 async fn erase_user(state: &AppState, user_id: Uuid) -> Result<(), AppError> {
     check(state, user_id).await?;
+    for org_id in owned_orgs(state, user_id).await? {
+        let mut tx = db::tenant_tx(&state.db, org_id).await?;
+        sqlx::query!("SELECT id FROM tenancy.organizations WHERE id = $1 FOR UPDATE", org_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if let Some(name) = sole_owner(&mut tx, org_id).await? {
+            return Err(AppError::Conflict(format!(
+                "transfer ownership of {name} before deleting the account"
+            )));
+        }
+        sqlx::query!("DELETE FROM tenancy.memberships WHERE org_id = $1 AND user_id = $2", org_id, user_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        service(state)?.forget(org_id, user_id);
+    }
     let mut tx = db::user_tx(&state.db, user_id).await?;
     let personal =
         sqlx::query_scalar!("SELECT id FROM tenancy.organizations WHERE personal_owner = $1", user_id)

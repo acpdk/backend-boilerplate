@@ -10,7 +10,7 @@ use moka::sync::Cache;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::ORG_DELETE;
+use crate::{API_KEYS_MANAGE, MEMBERS_MANAGE, ORG_DELETE, ORG_UPDATE, ROLES_MANAGE};
 
 const KEY_PREFIX: &str = "sk_";
 
@@ -145,6 +145,12 @@ pub(crate) fn builtin_permissions(registry: &Permissions, builtin: &str) -> Perm
     }
 }
 
+fn is_admin(registry: &Permissions, permissions: PermissionSet) -> bool {
+    let control = [ORG_UPDATE, ORG_DELETE, MEMBERS_MANAGE, ROLES_MANAGE, API_KEYS_MANAGE]
+        .map(|permission| permission.0);
+    !permissions.is_subset_of(registry.matching(|name| !control.contains(&name)))
+}
+
 fn is_read(name: &str) -> bool {
     name.rsplit('.').next() == Some("read")
 }
@@ -228,12 +234,15 @@ async fn access(
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let access = row.map(|row| Access {
-        permissions: role_permissions(registry, row.builtin.as_deref(), &row.permissions),
-        owner: row.builtin.as_deref() == Some("owner"),
-        admin: matches!(row.builtin.as_deref(), Some("owner" | "admin")),
-        require_mfa: row.require_mfa,
-        require_device_bound: row.require_device_bound_admins,
+    let access = row.map(|row| {
+        let permissions = role_permissions(registry, row.builtin.as_deref(), &row.permissions);
+        Access {
+            permissions,
+            owner: row.builtin.as_deref() == Some("owner"),
+            admin: is_admin(registry, permissions),
+            require_mfa: row.require_mfa,
+            require_device_bound: row.require_device_bound_admins,
+        }
     });
     if let Some(access) = access {
         service.access.insert((org_id, user_id), access);

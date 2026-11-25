@@ -6,7 +6,7 @@ use axum::{
 };
 use identity::{Authenticated, UserRegistered};
 use kernel::{
-    AppError, AppState, Event,
+    AppError, AppState, Event, PermissionSet,
     audit::{self, Entry},
     db,
     http::Json,
@@ -230,8 +230,9 @@ pub(crate) async fn update(
 
 #[utoipa::path(delete, path = "/orgs/{org_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn delete(State(state): State<AppState>, member: Member) -> Result<StatusCode, AppError> {
-    member.require_owner()?;
     let mut tx = member.tx(&state.db).await?;
+    lock_org(&mut tx, member.org_id).await?;
+    require_current_owner(&mut tx, &member).await?;
     let deleted = sqlx::query!(
         "DELETE FROM tenancy.organizations WHERE id = $1 AND personal_owner IS NULL",
         member.org_id
@@ -306,15 +307,36 @@ async fn lock_org(conn: &mut PgConnection, org_id: Uuid) -> Result<Option<Uuid>,
     .await?)
 }
 
-async fn role_of(conn: &mut PgConnection, org_id: Uuid, user_id: Uuid) -> Result<Option<String>, AppError> {
-    Ok(sqlx::query_scalar!(
-        r#"SELECT coalesce(r.builtin, 'custom') AS "builtin!" FROM tenancy.memberships m
-           JOIN tenancy.roles r ON r.id = m.role_id WHERE m.org_id = $1 AND m.user_id = $2"#,
-        org_id,
+struct Held {
+    owner: bool,
+    permissions: PermissionSet,
+}
+
+async fn role_of(conn: &mut PgConnection, member: &Member, user_id: Uuid) -> Result<Option<Held>, AppError> {
+    let row = sqlx::query!(
+        "SELECT r.builtin, r.permissions FROM tenancy.memberships m
+         JOIN tenancy.roles r ON r.id = m.role_id WHERE m.org_id = $1 AND m.user_id = $2",
+        member.org_id,
         user_id
     )
     .fetch_optional(conn)
-    .await?)
+    .await?;
+    Ok(row.map(|row| Held {
+        owner: row.builtin.as_deref() == Some("owner"),
+        permissions: crate::member::role_permissions(
+            member.registry(),
+            row.builtin.as_deref(),
+            &row.permissions,
+        ),
+    }))
+}
+
+async fn require_current_owner(conn: &mut PgConnection, member: &Member) -> Result<Uuid, AppError> {
+    let me = member.require_owner()?.user_id;
+    match role_of(conn, member, me).await? {
+        Some(held) if held.owner => Ok(me),
+        _ => Err(AppError::Forbidden),
+    }
 }
 
 async fn owners(conn: &mut PgConnection, org_id: Uuid) -> Result<i64, AppError> {
@@ -343,7 +365,7 @@ pub(crate) async fn change_role(
     member.require(MEMBERS_MANAGE)?;
     let mut tx = member.tx(&state.db).await?;
     lock_org(&mut tx, member.org_id).await?;
-    let current = role_of(&mut tx, member.org_id, user_id).await?.ok_or(AppError::NotFound)?;
+    let current = role_of(&mut tx, &member, user_id).await?.ok_or(AppError::NotFound)?;
     let role = sqlx::query!(
         "SELECT builtin, permissions FROM tenancy.roles WHERE id = $1 AND org_id = $2",
         input.role_id,
@@ -354,13 +376,13 @@ pub(crate) async fn change_role(
     .ok_or_else(|| AppError::Invalid("unknown role".into()))?;
     let granted =
         crate::member::role_permissions(member.registry(), role.builtin.as_deref(), &role.permissions);
-    let touches_owner = current == "owner" || role.builtin.as_deref() == Some("owner");
-    if !member.owner && (touches_owner || !granted.is_subset_of(member.permissions)) {
+    let touches_owner = current.owner || role.builtin.as_deref() == Some("owner");
+    let outranked =
+        !granted.is_subset_of(member.permissions) || !current.permissions.is_subset_of(member.permissions);
+    if !member.owner && (touches_owner || outranked) {
         return Err(AppError::Forbidden);
     }
-    if current == "owner"
-        && role.builtin.as_deref() != Some("owner")
-        && owners(&mut tx, member.org_id).await? <= 1
+    if current.owner && role.builtin.as_deref() != Some("owner") && owners(&mut tx, member.org_id).await? <= 1
     {
         return Err(AppError::Conflict("an organization needs at least one owner".into()));
     }
@@ -393,8 +415,11 @@ pub(crate) async fn remove_member(
     if personal_owner == Some(user_id) {
         return Err(AppError::Conflict("the owner cannot leave a personal organization".into()));
     }
-    let current = role_of(&mut tx, member.org_id, user_id).await?.ok_or(AppError::NotFound)?;
-    if current == "owner" {
+    let current = role_of(&mut tx, &member, user_id).await?.ok_or(AppError::NotFound)?;
+    if !leaving && !member.owner && !current.permissions.is_subset_of(member.permissions) {
+        return Err(AppError::Forbidden);
+    }
+    if current.owner {
         if !member.owner {
             return Err(AppError::Forbidden);
         }
@@ -427,12 +452,15 @@ pub(crate) async fn transfer(
     member: Member,
     Json(input): Json<Transfer>,
 ) -> Result<StatusCode, AppError> {
-    let me = member.require_owner()?.user_id;
     let mut tx = member.tx(&state.db).await?;
     if lock_org(&mut tx, member.org_id).await?.is_some() {
         return Err(AppError::Conflict("personal organizations cannot be transferred".into()));
     }
-    role_of(&mut tx, member.org_id, input.user_id).await?.ok_or(AppError::NotFound)?;
+    let me = require_current_owner(&mut tx, &member).await?;
+    if input.user_id == me {
+        return Err(AppError::Invalid("choose another member".into()));
+    }
+    role_of(&mut tx, &member, input.user_id).await?.ok_or(AppError::NotFound)?;
     sqlx::query!(
         "UPDATE tenancy.memberships m SET role_id = r.id FROM tenancy.roles r
          WHERE m.org_id = $1 AND r.org_id = $1

@@ -215,6 +215,40 @@ async fn erasure_requires_handing_over_shared_organizations(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn erasure_allows_leaving_organizations_with_another_owner(db: PgPool) {
+    let app = app(db, "0").await;
+    let ada = register(&app, "ada@example.com").await;
+    let bob = register(&app, "bob@example.com").await;
+    let org = call(&app, Method::POST, "/orgs", Some(json!({ "name": "Acme" })), &ada).await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse::<uuid::Uuid>()
+        .unwrap();
+    let bob_id = call(&app, Method::GET, "/me", None, &bob).await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse::<uuid::Uuid>()
+        .unwrap();
+    let mut tx = kernel::db::tenant_tx(&app.state.db, org).await.unwrap();
+    sqlx::query(
+        "INSERT INTO tenancy.memberships (org_id, user_id, role_id)
+         SELECT $1, $2, id FROM tenancy.roles WHERE org_id = $1 AND builtin = 'owner'",
+    )
+    .bind(org)
+    .bind(bob_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(call(&app, Method::POST, "/privacy/erasure", None, &ada).await.status, StatusCode::ACCEPTED);
+    app.run_jobs().await;
+    app.run_jobs().await;
+    assert_eq!(call(&app, Method::GET, "/me", None, &ada).await.status, StatusCode::UNAUTHORIZED);
+    let members = call(&app, Method::GET, &format!("/orgs/{org}/members"), None, &bob).await;
+    assert_eq!(members.body.as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
 async fn erasure_can_be_cancelled_during_the_grace_period(db: PgPool) {
     let app = app(db, "14").await;
     let session = register(&app, "ada@example.com").await;

@@ -218,6 +218,11 @@ async fn keeps_at_least_one_owner(db: PgPool) {
 
     let bob = join(&app, &ada, &org, "bob@example.com", "admin").await;
     let bob_id = call(&app, Method::GET, "/me", None, &bob).await.body["id"].as_str().unwrap().to_owned();
+    let ada_id = call(&app, Method::GET, "/me", None, &ada).await.body["id"].as_str().unwrap().to_owned();
+    let to_self =
+        call(&app, Method::POST, &format!("/orgs/{org}/transfer"), Some(json!({ "user_id": ada_id })), &ada)
+            .await;
+    assert_eq!(to_self.status, StatusCode::BAD_REQUEST);
     let transfer =
         call(&app, Method::POST, &format!("/orgs/{org}/transfer"), Some(json!({ "user_id": bob_id })), &ada)
             .await;
@@ -260,6 +265,38 @@ async fn roles_cannot_escalate_privileges(db: PgPool) {
     )
     .await;
     assert_eq!(promote.status, StatusCode::FORBIDDEN);
+
+    let manager = call(
+        &app,
+        Method::POST,
+        &format!("/orgs/{org}/roles"),
+        Some(json!({ "name": "Manager", "permissions": ["members.read", "members.manage"] })),
+        &ada,
+    )
+    .await;
+    let carol = join(&app, &ada, &org, "carol@example.com", "member").await;
+    let carol_id = call(&app, Method::GET, "/me", None, &carol).await.body["id"].as_str().unwrap().to_owned();
+    let assigned = call(
+        &app,
+        Method::PATCH,
+        &format!("/orgs/{org}/members/{carol_id}"),
+        Some(json!({ "role_id": manager.body["id"] })),
+        &ada,
+    )
+    .await;
+    assert_eq!(assigned.status, StatusCode::NO_CONTENT);
+    let member_role = role_id(&app, &ada, &org, "member").await;
+    let demote = call(
+        &app,
+        Method::PATCH,
+        &format!("/orgs/{org}/members/{me}"),
+        Some(json!({ "role_id": member_role })),
+        &carol,
+    )
+    .await;
+    assert_eq!(demote.status, StatusCode::FORBIDDEN);
+    let removal = call(&app, Method::DELETE, &format!("/orgs/{org}/members/{me}"), None, &carol).await;
+    assert_eq!(removal.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrations = false)]
