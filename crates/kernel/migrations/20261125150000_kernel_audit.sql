@@ -13,7 +13,7 @@ CREATE INDEX audit_log_at ON kernel.audit_log (at);
 
 ALTER TABLE kernel.audit_log ENABLE ROW LEVEL SECURITY;
 CREATE POLICY read ON kernel.audit_log FOR SELECT
-    USING (org_id = kernel.current_org() OR (org_id IS NULL AND actor_id = kernel.current_user_id()));
+    USING (org_id = kernel.current_org() OR actor_id = kernel.current_user_id());
 CREATE POLICY write ON kernel.audit_log FOR INSERT WITH CHECK (true);
 GRANT SELECT, INSERT ON kernel.audit_log TO app;
 

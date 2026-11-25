@@ -20,6 +20,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:18-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
@@ -58,6 +59,7 @@ jobs:
 
   supply-chain:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,6 +74,7 @@ jobs:
 
   performance:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     needs: [check]
     services:
       postgres:
@@ -105,7 +108,7 @@ jobs:
       - run: ./target/release/server migrate
       - run: |
           ./target/release/server serve > "$RUNNER_TEMP/server.log" 2>&1 &
-          until curl -fsS http://localhost:8080/readyz; do sleep 1; done
+          timeout 60 sh -c 'until curl -fsS http://localhost:8080/readyz; do sleep 1; done' || { cat "$RUNNER_TEMP/server.log"; exit 1; }
       - run: scripts/latency-budget.sh
         env:
           SERVER_LOG: ${{ runner.temp }}/server.log
@@ -113,6 +116,7 @@ jobs:
 
   image:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     needs: [check, supply-chain]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

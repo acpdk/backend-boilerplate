@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT at, action, target, ip_prefix FROM kernel.audit_log\n                 WHERE actor_id = $1 AND org_id IS NULL ORDER BY at",
+  "query": "SELECT at, org_id, action, target, ip_prefix FROM kernel.audit_log WHERE actor_id = $1 ORDER BY at",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "kernel.audit_log",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "action",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "target",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "ip_prefix",
         "type_info": "Text",
         "origin": {
@@ -55,10 +66,11 @@
     },
     "nullable": [
       false,
+      true,
       false,
       true,
       true
     ]
   },
-  "hash": "777da0ace51ec8354e6362a0d9965788d7d33747ff268ecdbe524e0ffdd346dd"
+  "hash": "31ccb80b4ee18ea7550d3fde449db524e5408f7e19325a88325fb1b7c930d50d"
 }

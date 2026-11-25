@@ -11,7 +11,12 @@ json='content-type: application/json'
 
 curl -fsS -o /dev/null -X POST "$base/api/v1/auth/signup" -H "$json" \
   -d "{\"email\":\"$email\",\"password\":\"quiet violet harbor lamp\"}"
-until token=$(grep -o 'verify-email#token=[A-Za-z0-9_-]*' "$log" | tail -1 | cut -d= -f2) && [ -n "$token" ]; do sleep 1; done
+token=
+for _ in $(seq 60); do
+  token=$(grep -o 'verify-email#token=[A-Za-z0-9_-]*' "$log" | tail -1 | cut -d= -f2) && [ -n "$token" ] && break
+  sleep 1
+done
+[ -n "$token" ] || { echo "verification link not found in $log"; exit 1; }
 session=$(curl -fsS -D - -o /dev/null -X POST "$base/api/v1/auth/verify-email" -H "$json" -d "{\"token\":\"$token\"}" \
   | sed -n 's/^[Ss]et-[Cc]ookie: __Host-session=\([^;]*\).*/\1/p')
 
@@ -21,8 +26,8 @@ for path in /livez /readyz /api/v1/me; do
   p50=$(echo "$result" | jq '.latencyPercentiles.p50 * 1000')
   p99=$(echo "$result" | jq '.latencyPercentiles.p99 * 1000')
   rps=$(echo "$result" | jq '.summary.requestsPerSec | floor')
-  errors=$(echo "$result" | jq '[.statusCodeDistribution | to_entries[] | select(.key | startswith("2") | not) | .value] | add // 0')
-  printf '%-12s p50=%.2fms p99=%.2fms rps=%s non_2xx=%s\n' "$path" "$p50" "$p99" "$rps" "$errors"
+  errors=$(echo "$result" | jq '([.statusCodeDistribution | to_entries[] | select(.key | startswith("2") | not) | .value] | add // 0) + (.errorDistribution // {} | [.[]] | add // 0)')
+  printf '%-12s p50=%.2fms p99=%.2fms rps=%s errors=%s\n' "$path" "$p50" "$p99" "$rps" "$errors"
   if ! awk -v p="$p99" -v b="$budget_ms" 'BEGIN { exit !(p <= b) }' || [ "$errors" -ne 0 ]; then
     echo "budget exceeded on $path (p99 limit ${budget_ms}ms, no errors allowed)"
     status=1

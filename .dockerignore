@@ -3,3 +3,5 @@ target
 deploy
 .github
 *.md
+**/.env
+**/secrets

@@ -191,7 +191,9 @@ services:
     depends_on: [app]
 
 networks:
-  edge: {}
+  edge:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]
   backup: {}
 
 volumes:

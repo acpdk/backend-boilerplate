@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.org_id FROM tenancy.memberships m\n         JOIN tenancy.roles r ON r.id = m.role_id AND r.builtin = 'owner'\n         JOIN tenancy.organizations o ON o.id = m.org_id AND o.personal_owner IS NULL\n         WHERE m.user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenancy.memberships",
+            "name": "org_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9cdd23855dfb667232d52a9dd88f51ea9ad92bd5fe2e34c4eda8b2c87f2f18b2"
+}

@@ -48,6 +48,15 @@ async fn create(
         Subject::Org(id) => (None, Some(id)),
     };
     let mut tx = scoped(state, subject).await?;
+    sqlx::query!(
+        "UPDATE privacy.requests SET status = 'failed', detail = 'timed out', completed_at = now()
+         WHERE kind = 'export' AND status = 'pending' AND created_at < now() - interval '1 day'
+           AND user_id IS NOT DISTINCT FROM $1 AND org_id IS NOT DISTINCT FROM $2",
+        user_id,
+        org_id
+    )
+    .execute(&mut *tx)
+    .await?;
     let pending = sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM privacy.requests WHERE kind = 'export' AND status = 'pending'
              AND user_id IS NOT DISTINCT FROM $1 AND org_id IS NOT DISTINCT FROM $2) AS "pending!""#,
@@ -190,10 +199,19 @@ pub(crate) async fn build(state: AppState, input: BuildExport) -> Result<(), App
         "format": "application/json; schema=backend-export-v1",
         "data": sections,
     });
-    let sealed =
-        state.vault()?.encrypt(subject_id(input.subject), EXPORT_CONTEXT, &document.to_string()).await?;
     let service = service(&state)?;
     let mut tx = scoped(&state, input.subject).await?;
+    let pending = sqlx::query_scalar!(
+        "SELECT id FROM privacy.requests WHERE id = $1 AND status = 'pending' FOR UPDATE",
+        input.request_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if pending.is_none() {
+        return Ok(());
+    }
+    let sealed =
+        state.vault()?.encrypt(subject_id(input.subject), EXPORT_CONTEXT, &document.to_string()).await?;
     let requester = sqlx::query_scalar!(
         "UPDATE privacy.requests SET result = $2, status = 'ready', completed_at = now(),
            expires_at = now() + make_interval(days => $3)

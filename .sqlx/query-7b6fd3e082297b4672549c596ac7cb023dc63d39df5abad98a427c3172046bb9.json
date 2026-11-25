@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy.requests SET status = 'failed', detail = 'timed out', completed_at = now()\n         WHERE kind = 'export' AND status = 'pending' AND created_at < now() - interval '1 day'\n           AND user_id IS NOT DISTINCT FROM $1 AND org_id IS NOT DISTINCT FROM $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b6fd3e082297b4672549c596ac7cb023dc63d39df5abad98a427c3172046bb9"
+}

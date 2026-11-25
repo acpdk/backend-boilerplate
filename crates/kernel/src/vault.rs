@@ -88,6 +88,29 @@ impl Vault {
         String::from_utf8(plaintext).map(Some).map_err(AppError::internal)
     }
 
+    pub async fn ping(&self) -> Result<(), AppError> {
+        sqlx::query!("SELECT 1 AS ready").fetch_one(&self.db).await?;
+        Ok(())
+    }
+
+    pub async fn preload(&self, subjects: &[Uuid]) -> Result<(), AppError> {
+        let missing: Vec<Uuid> =
+            subjects.iter().copied().filter(|subject| !self.keys.contains_key(subject)).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let rows = sqlx::query!(
+            "SELECT subject_id, wrapped_key FROM vault.data_keys WHERE subject_id = ANY($1)",
+            &missing
+        )
+        .fetch_all(&self.db)
+        .await?;
+        for row in rows {
+            self.unwrap_key(row.subject_id, &row.wrapped_key)?;
+        }
+        Ok(())
+    }
+
     pub async fn shred(&self, subject: Uuid) -> Result<(), AppError> {
         sqlx::query!("DELETE FROM vault.data_keys WHERE subject_id = $1", subject).execute(&self.db).await?;
         self.keys.invalidate(&subject);
@@ -98,14 +121,13 @@ impl Vault {
         if let Some(key) = self.keys.get(&subject) {
             return Ok(Some(key));
         }
-        let context = format!("dek:{subject}");
         let mut wrapped =
             sqlx::query_scalar!("SELECT wrapped_key FROM vault.data_keys WHERE subject_id = $1", subject)
                 .fetch_optional(&self.db)
                 .await?;
         if wrapped.is_none() && create {
             let fresh: [u8; 32] = rand::rng().random();
-            let sealed = seal(&self.kek, &context, &fresh)?;
+            let sealed = seal(&self.kek, &format!("dek:{subject}"), &fresh)?;
             sqlx::query!(
                 "INSERT INTO vault.data_keys (subject_id, wrapped_key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
                 subject,
@@ -118,13 +140,14 @@ impl Vault {
                     .fetch_optional(&self.db)
                     .await?;
         }
-        let Some(wrapped) = wrapped else {
-            return Ok(None);
-        };
-        let raw = open(&self.kek, &context, &wrapped)?;
+        wrapped.map(|wrapped| self.unwrap_key(subject, &wrapped)).transpose()
+    }
+
+    fn unwrap_key(&self, subject: Uuid, wrapped: &[u8]) -> Result<Arc<Aes256Gcm>, AppError> {
+        let raw = open(&self.kek, &format!("dek:{subject}"), wrapped)?;
         let key = Arc::new(Aes256Gcm::new_from_slice(&raw).map_err(AppError::internal)?);
         self.keys.insert(subject, Arc::clone(&key));
-        Ok(Some(key))
+        Ok(key)
     }
 }
 

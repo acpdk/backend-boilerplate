@@ -133,15 +133,14 @@ impl PersonalData for AuditData {
             };
             let mut tx = db::user_tx(&state.db, user_id).await?;
             let rows = sqlx::query!(
-                "SELECT at, action, target, ip_prefix FROM kernel.audit_log
-                 WHERE actor_id = $1 AND org_id IS NULL ORDER BY at",
+                "SELECT at, org_id, action, target, ip_prefix FROM kernel.audit_log WHERE actor_id = $1 ORDER BY at",
                 user_id
             )
             .fetch_all(&mut *tx)
             .await?;
             tx.commit().await?;
             Ok(json!(rows.iter().map(|row| json!({
-                "at": row.at.unix_timestamp(), "action": row.action, "target": row.target, "network": row.ip_prefix,
+                "at": row.at.unix_timestamp(), "organization_id": row.org_id, "action": row.action, "target": row.target, "network": row.ip_prefix,
             })).collect::<Vec<_>>()))
         })
     }

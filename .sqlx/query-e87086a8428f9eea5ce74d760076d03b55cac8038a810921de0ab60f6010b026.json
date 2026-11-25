@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM identity.users WHERE email_index = $1",
+  "query": "SELECT id, email_verified_at IS NOT NULL AS \"verified!\" FROM identity.users WHERE email_index = $1\n               FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -13,6 +13,12 @@
             "name": "id"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -21,8 +27,9 @@
       ]
     },
     "nullable": [
-      false
+      false,
+      null
     ]
   },
-  "hash": "4b61cd58235996905eae3a127b2e7bfbdeee60f005d2f2bfdd34af4369a48d61"
+  "hash": "e87086a8428f9eea5ce74d760076d03b55cac8038a810921de0ab60f6010b026"
 }

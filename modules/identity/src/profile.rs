@@ -88,6 +88,7 @@ pub async fn find_users(
     )
     .fetch_all(conn)
     .await?;
+    state.vault()?.preload(&rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
     let mut profiles = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(profile) =

@@ -183,6 +183,9 @@ async fn readyz(State(state): State<AppState>) -> Result<StatusCode, AppError> {
         .fetch_one(&state.db)
         .await
         .map_err(|_| AppError::Unavailable { retry_after_secs: 1 })?;
+    if let Ok(vault) = state.vault() {
+        vault.ping().await.map_err(|_| AppError::Unavailable { retry_after_secs: 1 })?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
