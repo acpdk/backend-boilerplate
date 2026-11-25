@@ -5,6 +5,9 @@ use axum::{
 };
 use kernel::{
     AppError, AppState, Event,
+    audit::{self, Entry},
+    db,
+    http::ip_prefix,
     http::{ClientIp, Json},
     mail::{LOCALES, Message, negotiate_locale, queue_mail},
     token,
@@ -18,6 +21,7 @@ use uuid::Uuid;
 use crate::{
     emails::Email,
     password::{check_policy, reject_breached},
+    profile,
     service::{Service, service},
     session::{self, Authenticated, RecentAuth, set_cookie},
 };
@@ -98,16 +102,50 @@ pub(crate) async fn send(
     queue_mail(state, conn, &Message::notice(state, locale, to, &email.notice(locale))?).await
 }
 
-pub(crate) async fn notify_user(
+pub(crate) async fn alert(
     state: &AppState,
     conn: &mut PgConnection,
     user_id: Uuid,
+    action: &str,
     email: &Email,
 ) -> Result<(), AppError> {
-    let user = sqlx::query!("SELECT email, locale FROM identity.users WHERE id = $1", user_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    audit::record(conn, Entry { action, actor: Some(user_id), ..Entry::default() }).await?;
+    let user = profile::require(state, conn, user_id).await?;
     send(state, conn, &user.email, &user.locale, email).await
+}
+
+pub(crate) async fn signed_in(
+    state: &AppState,
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    ip: std::net::IpAddr,
+    method: &str,
+) -> Result<(), AppError> {
+    db::scope_user(conn, user_id).await?;
+    let network = ip_prefix(ip);
+    let known = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM kernel.audit_log
+             WHERE actor_id = $1 AND org_id IS NULL AND ip_prefix = $2 AND action IN ('identity.signup', 'identity.login')
+           ) AS "known!""#,
+        user_id,
+        network
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    let entry = Entry {
+        action: "identity.login",
+        actor: Some(user_id),
+        target: Some(method.to_owned()),
+        ip: Some(ip),
+        ..Entry::default()
+    };
+    audit::record(conn, entry).await?;
+    if !known {
+        let user = profile::require(state, conn, user_id).await?;
+        send(state, conn, &user.email, &user.locale, &Email::NewSignIn { network }).await?;
+    }
+    Ok(())
 }
 
 fn locale(requested: Option<&str>, headers: &HeaderMap) -> &'static str {
@@ -139,11 +177,16 @@ pub(crate) async fn signup(
     check_policy(&input.password, &email, false, &service.product)?;
     reject_breached(service.breach_check.as_ref(), &input.password).await?;
     let hash = service.hasher.hash(input.password).await?;
+    let new_id = Uuid::now_v7();
+    let sealed = profile::seal(&state, new_id, &email, &name).await?;
     let mut tx = state.db.begin().await?;
     let created = sqlx::query_scalar!(
-        "INSERT INTO identity.users (email, name, locale) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
-        email,
-        name,
+        "INSERT INTO identity.users (id, email_index, email_sealed, name_sealed, locale) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (email_index) DO NOTHING RETURNING id",
+        new_id,
+        sealed.index,
+        sealed.email,
+        sealed.name,
         locale
     )
     .fetch_optional(&mut *tx)
@@ -156,7 +199,13 @@ pub(crate) async fn signup(
         let link = service.link("verify-email", &token);
         send(&state, &mut tx, &email, locale, &Email::ConfirmAddress { link }).await?;
         state.jobs.publish(&mut tx, &UserRegistered { user_id }).await?;
+        audit::record(
+            &mut tx,
+            Entry { action: "identity.signup", actor: Some(user_id), ip: Some(ip), ..Entry::default() },
+        )
+        .await?;
     } else {
+        state.vault()?.shred(new_id).await?;
         let link = service.page("reset-password");
         send(&state, &mut tx, &email, locale, &Email::SignupAttempt { link }).await?;
     }
@@ -186,6 +235,7 @@ pub(crate) async fn verify_email(
     .execute(&mut *tx)
     .await?;
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
+    signed_in(&state, &mut tx, user_id, ip.0, "email_link").await?;
     tx.commit().await?;
     Ok((set_cookie(&token, service), Json(json!({ "mfa_required": false }))).into_response())
 }
@@ -213,8 +263,8 @@ pub(crate) async fn login(
         r#"SELECT u.id, u.locale, u.email_verified_at IS NOT NULL AS "verified!", p.hash AS "hash?",
              EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS "mfa!"
            FROM identity.users u LEFT JOIN identity.passwords p ON p.user_id = u.id
-           WHERE u.email = $1"#,
-        email
+           WHERE u.email_index = $1"#,
+        profile::email_index(&state, &email)?
     )
     .fetch_optional(&state.db)
     .await?;
@@ -223,6 +273,16 @@ pub(crate) async fn login(
     let account = match account {
         Some(account) if verification.valid => account,
         other => {
+            if let Some(known) = &other {
+                let mut conn = state.db.acquire().await?;
+                let entry = Entry {
+                    action: "identity.login_failed",
+                    actor: Some(known.id),
+                    ip: Some(ip.0),
+                    ..Entry::default()
+                };
+                audit::record(&mut conn, entry).await?;
+            }
             let failures = &service.account_failures;
             if let Some(locked) = other.filter(|_| failures.record(&email) == failures.limit()) {
                 let mut conn = state.db.acquire().await?;
@@ -248,6 +308,7 @@ pub(crate) async fn login(
             .await?;
     }
     let token = session::create(&mut tx, service, account.id, 1, &session::client(&headers, ip)).await?;
+    signed_in(&state, &mut tx, account.id, ip.0, "password").await?;
     tx.commit().await?;
     Ok((set_cookie(&token, service), Json(json!({ "mfa_required": account.mfa }))).into_response())
 }
@@ -291,9 +352,12 @@ pub(crate) async fn forgot_password(
     service.signup_limit.hit(&ip.to_string())?;
     let email = normalize_email(&input.email)?;
     let mut tx = state.db.begin().await?;
-    if let Some(user) = sqlx::query!("SELECT id, locale FROM identity.users WHERE email = $1", email)
-        .fetch_optional(&mut *tx)
-        .await?
+    if let Some(user) = sqlx::query!(
+        "SELECT id, locale FROM identity.users WHERE email_index = $1",
+        profile::email_index(&state, &email)?
+    )
+    .fetch_optional(&mut *tx)
+    .await?
     {
         let token = issue_token(&mut tx, user.id, RESET_PASSWORD, RESET_TTL_SECS).await?;
         let link = service.link("reset-password", &token);
@@ -317,14 +381,14 @@ pub(crate) async fn reset_password(
     let service = service(&state)?;
     let mut tx = state.db.begin().await?;
     let user_id = consume_token(&mut tx, &input.token, RESET_PASSWORD).await?;
-    let account = sqlx::query!(
-        r#"SELECT email, EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL)
-             AS "mfa!" FROM identity.users u WHERE id = $1"#,
+    let mfa = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM identity.totp WHERE user_id = $1 AND confirmed_at IS NOT NULL) AS "mfa!""#,
         user_id
     )
     .fetch_one(&mut *tx)
     .await?;
-    check_policy(&input.password, &account.email, account.mfa, &service.product)?;
+    let user = profile::require(&state, &mut tx, user_id).await?;
+    check_policy(&input.password, &user.email, mfa, &service.product)?;
     reject_breached(service.breach_check.as_ref(), &input.password).await?;
     let hash = service.hasher.hash(input.password).await?;
     store_password(&mut tx, user_id, &hash).await?;
@@ -335,7 +399,7 @@ pub(crate) async fn reset_password(
     .execute(&mut *tx)
     .await?;
     session::revoke_all(&mut tx, service, user_id, None).await?;
-    notify_user(&state, &mut tx, user_id, &Email::PasswordReset).await?;
+    alert(&state, &mut tx, user_id, "identity.password_reset", &Email::PasswordReset).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -365,26 +429,26 @@ pub(crate) async fn change_password(
     Json(input): Json<ChangePassword>,
 ) -> Result<StatusCode, AppError> {
     let service = service(&state)?;
-    let account = sqlx::query!(
-        r#"SELECT u.email, p.hash AS "hash?" FROM identity.users u
-           LEFT JOIN identity.passwords p ON p.user_id = u.id WHERE u.id = $1"#,
-        session.user_id
-    )
-    .fetch_one(&state.db)
-    .await?;
-    if let Some(hash) = account.hash {
+    let mut conn = state.db.acquire().await?;
+    let user = profile::require(&state, &mut conn, session.user_id).await?;
+    let stored =
+        sqlx::query_scalar!("SELECT hash FROM identity.passwords WHERE user_id = $1", session.user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    drop(conn);
+    if let Some(hash) = stored {
         let current = input.current_password.unwrap_or_default();
         if !service.hasher.verify(current, Some(hash)).await?.valid {
             return Err(AppError::Unauthenticated);
         }
     }
-    check_policy(&input.new_password, &account.email, session.mfa_enabled, &service.product)?;
+    check_policy(&input.new_password, &user.email, session.mfa_enabled, &service.product)?;
     reject_breached(service.breach_check.as_ref(), &input.new_password).await?;
     let hash = service.hasher.hash(input.new_password).await?;
     let mut tx = state.db.begin().await?;
     store_password(&mut tx, session.user_id, &hash).await?;
     session::revoke_all(&mut tx, service, session.user_id, Some(session.session_id)).await?;
-    notify_user(&state, &mut tx, session.user_id, &Email::PasswordChanged).await?;
+    alert(&state, &mut tx, session.user_id, "identity.password_changed", &Email::PasswordChanged).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -405,20 +469,20 @@ pub(crate) async fn me(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
 ) -> Result<Json<Me>, AppError> {
-    let row = sqlx::query!(
-        "SELECT id, email, name, locale, created_at FROM identity.users WHERE id = $1",
-        session.user_id
-    )
-    .fetch_one(&state.db)
-    .await?;
+    let mut conn = state.db.acquire().await?;
+    let created_at =
+        sqlx::query_scalar!("SELECT created_at FROM identity.users WHERE id = $1", session.user_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let user = profile::require(&state, &mut conn, session.user_id).await?;
     Ok(Json(Me {
-        id: row.id,
-        email: row.email,
-        name: row.name,
-        locale: row.locale,
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        locale: user.locale,
         email_verified: session.email_verified,
         mfa_enabled: session.mfa_enabled,
-        created_at: row.created_at,
+        created_at,
     }))
 }
 
@@ -434,12 +498,15 @@ pub(crate) async fn update_me(
     Authenticated(session): Authenticated,
     Json(input): Json<UpdateMe>,
 ) -> Result<StatusCode, AppError> {
-    let name = input.name.as_deref().map(clean_name).transpose()?;
+    let name = match input.name.as_deref().map(clean_name).transpose()? {
+        Some(name) => Some(state.vault()?.encrypt(session.user_id, profile::NAME, &name).await?),
+        None => None,
+    };
     if input.locale.as_deref().is_some_and(|locale| !LOCALES.contains(&locale)) {
         return Err(AppError::Invalid(format!("locale must be one of {}", LOCALES.join(", "))));
     }
     sqlx::query!(
-        "UPDATE identity.users SET name = coalesce($2, name), locale = coalesce($3, locale) WHERE id = $1",
+        "UPDATE identity.users SET name_sealed = coalesce($2, name_sealed), locale = coalesce($3, locale) WHERE id = $1",
         session.user_id,
         name,
         input.locale
@@ -451,37 +518,6 @@ pub(crate) async fn update_me(
 
 pub(crate) fn session_response(token: &str, service: &Service, body: Value) -> Response {
     (set_cookie(token, service), Json(body)).into_response()
-}
-
-#[derive(Debug, Clone)]
-pub struct UserProfile {
-    pub id: Uuid,
-    pub email: String,
-    pub name: String,
-    pub locale: String,
-    pub email_verified: bool,
-}
-
-pub async fn find_user(conn: &mut PgConnection, user_id: Uuid) -> Result<Option<UserProfile>, AppError> {
-    Ok(sqlx::query_as!(
-        UserProfile,
-        r#"SELECT id, email, name, locale, email_verified_at IS NOT NULL AS "email_verified!"
-           FROM identity.users WHERE id = $1"#,
-        user_id
-    )
-    .fetch_optional(conn)
-    .await?)
-}
-
-pub async fn find_users(conn: &mut PgConnection, user_ids: &[Uuid]) -> Result<Vec<UserProfile>, AppError> {
-    Ok(sqlx::query_as!(
-        UserProfile,
-        r#"SELECT id, email, name, locale, email_verified_at IS NOT NULL AS "email_verified!"
-           FROM identity.users WHERE id = ANY($1)"#,
-        user_ids
-    )
-    .fetch_all(conn)
-    .await?)
 }
 
 #[cfg(test)]

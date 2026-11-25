@@ -1,3 +1,4 @@
+pub mod audit;
 mod config;
 pub mod db;
 mod error;
@@ -7,6 +8,7 @@ mod limit;
 pub mod mail;
 mod module;
 mod outbound;
+pub mod privacy;
 mod rbac;
 mod secret;
 mod serve;
@@ -16,6 +18,7 @@ pub mod telemetry;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod token;
+mod vault;
 
 pub use config::{Config, ConfigError, Env, Environment};
 pub use error::{AppError, StartupError};
@@ -28,3 +31,4 @@ pub use secret::Secret;
 pub use serve::{assemble, migrate, serve};
 pub use services::Services;
 pub use state::AppState;
+pub use vault::Vault;

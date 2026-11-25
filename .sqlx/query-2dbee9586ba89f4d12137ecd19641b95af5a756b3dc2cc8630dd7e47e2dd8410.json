@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.locale, u.email_verified_at IS NOT NULL AS \"verified!\", p.hash AS \"hash?\",\n             EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS \"mfa!\"\n           FROM identity.users u LEFT JOIN identity.passwords p ON p.user_id = u.id\n           WHERE u.email = $1",
+  "query": "SELECT u.id, u.locale, u.email_verified_at IS NOT NULL AS \"verified!\", p.hash AS \"hash?\",\n             EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS \"mfa!\"\n           FROM identity.users u LEFT JOIN identity.passwords p ON p.user_id = u.id\n           WHERE u.email_index = $1",
   "describe": {
     "columns": [
       {
@@ -51,7 +51,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Bytea"
       ]
     },
     "nullable": [
@@ -62,5 +62,5 @@
       null
     ]
   },
-  "hash": "bce1aaff438b7eaa33655a685e86db760b2eb239730a89ef9449fa2854a42278"
+  "hash": "2dbee9586ba89f4d12137ecd19641b95af5a756b3dc2cc8630dd7e47e2dd8410"
 }

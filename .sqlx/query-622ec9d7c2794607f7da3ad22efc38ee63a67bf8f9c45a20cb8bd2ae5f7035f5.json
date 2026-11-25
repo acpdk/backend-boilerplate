@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT user_agent, ip_prefix, created_at, last_seen_at FROM identity.sessions WHERE user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_agent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "user_agent"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ip_prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "ip_prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "identity.sessions",
+            "name": "last_seen_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "622ec9d7c2794607f7da3ad22efc38ee63a67bf8f9c45a20cb8bd2ae5f7035f5"
+}

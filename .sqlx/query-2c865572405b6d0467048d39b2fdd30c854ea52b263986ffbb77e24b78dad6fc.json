@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO identity.users (email, name, locale) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
+  "query": "INSERT INTO identity.users (id, email_index, email_sealed, name_sealed, locale) VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (email_index) DO NOTHING RETURNING id",
   "describe": {
     "columns": [
       {
@@ -17,8 +17,10 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea",
         "Text"
       ]
     },
@@ -26,5 +28,5 @@
       false
     ]
   },
-  "hash": "d046ff8d8d8a220c199a1c5c4eb7325ac32eb03334c58e80eb41388ce642d6a3"
+  "hash": "2c865572405b6d0467048d39b2fdd30c854ea52b263986ffbb77e24b78dad6fc"
 }

@@ -1,3 +1,4 @@
+mod data;
 mod resend;
 mod suppression;
 mod webhook;
@@ -60,6 +61,10 @@ impl Module for Mail {
 
     fn routes(&self) -> Router<AppState> {
         Router::new().route("/webhooks/resend", post(webhook::receive))
+    }
+
+    fn personal_data(&self) -> Option<Arc<dyn kernel::privacy::PersonalData>> {
+        Some(Arc::new(data::MailData))
     }
 
     fn jobs(&self) -> Vec<JobSpec> {

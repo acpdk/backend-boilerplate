@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kernel.prune_audit_log(make_interval(days => $1::float8::int))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "prune_audit_log",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "03b8765295a1b92699cb6dff1066a405586831c82a3d25933421b165576a4a41"
+}

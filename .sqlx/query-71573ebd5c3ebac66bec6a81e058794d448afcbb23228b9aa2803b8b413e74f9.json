@@ -1,49 +1,49 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, email, role_id, expires_at FROM tenancy.invitations WHERE org_id = $1 AND expires_at > now()\n         ORDER BY created_at",
+  "query": "SELECT id, status, price_ids, current_period_end FROM billing.subscriptions WHERE org_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tenancy.invitations",
+            "table": "billing.subscriptions",
             "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "email",
+        "name": "status",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tenancy.invitations",
-            "name": "email"
+            "table": "billing.subscriptions",
+            "name": "status"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "role_id",
-        "type_info": "Uuid",
+        "name": "price_ids",
+        "type_info": "TextArray",
         "origin": {
           "Table": {
-            "table": "tenancy.invitations",
-            "name": "role_id"
+            "table": "billing.subscriptions",
+            "name": "price_ids"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "expires_at",
+        "name": "current_period_end",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "tenancy.invitations",
-            "name": "expires_at"
+            "table": "billing.subscriptions",
+            "name": "current_period_end"
           }
         }
       }
@@ -57,8 +57,8 @@
       false,
       false,
       false,
-      false
+      true
     ]
   },
-  "hash": "7823228296da77df6f263cc0eae0694d0ada03321ca014323692662b464de21e"
+  "hash": "71573ebd5c3ebac66bec6a81e058794d448afcbb23228b9aa2803b8b413e74f9"
 }

@@ -71,6 +71,20 @@ impl<S: Send + Sync> FromRequestParts<S> for Gpc {
     }
 }
 
+#[must_use]
+pub fn ip_prefix(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            format!("{a}.{b}.{c}.0/24")
+        }
+        IpAddr::V6(v6) => {
+            let [a, b, c, ..] = v6.segments();
+            format!("{a:x}:{b:x}:{c:x}::/48")
+        }
+    }
+}
+
 pub fn router(state: AppState, modules: &[Box<dyn Module>]) -> Router {
     let api = modules.iter().fold(Router::new(), |router, module| router.merge(module.routes()));
     let config = &state.config;

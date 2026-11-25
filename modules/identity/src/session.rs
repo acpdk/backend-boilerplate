@@ -6,7 +6,12 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use kernel::{AppError, AppState, http::ClientIp, token};
+use kernel::{
+    AppError, AppState,
+    audit::{self, Entry},
+    http::{ClientIp, ip_prefix},
+    token,
+};
 use serde::Serialize;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
@@ -53,19 +58,6 @@ impl Client {
             .take(256)
             .collect();
         Self { user_agent, ip_prefix: ip_prefix(ip) }
-    }
-}
-
-fn ip_prefix(ip: IpAddr) -> String {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, c, _] = v4.octets();
-            format!("{a}.{b}.{c}.0/24")
-        }
-        IpAddr::V6(v6) => {
-            let [a, b, c, ..] = v6.segments();
-            format!("{a:x}:{b:x}:{c:x}::/48")
-        }
     }
 }
 
@@ -239,9 +231,14 @@ pub(crate) async fn logout(
     State(state): State<AppState>,
     Session(session): Session,
 ) -> Result<Response, AppError> {
-    sqlx::query!("DELETE FROM identity.sessions WHERE id = $1", session.session_id)
-        .execute(&state.db)
-        .await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query!("DELETE FROM identity.sessions WHERE id = $1", session.session_id).execute(&mut *tx).await?;
+    audit::record(
+        &mut tx,
+        Entry { action: "identity.logout", actor: Some(session.user_id), ..Entry::default() },
+    )
+    .await?;
+    tx.commit().await?;
     service(&state)?.sessions.invalidate(&session.token_hash);
     Ok((StatusCode::NO_CONTENT, cookie("", Duration::ZERO)).into_response())
 }
@@ -287,6 +284,14 @@ pub(crate) async fn revoke(
     .fetch_optional(&state.db)
     .await?
     .ok_or(AppError::NotFound)?;
+    let mut conn = state.db.acquire().await?;
+    let entry = Entry {
+        action: "identity.session_revoked",
+        actor: Some(session.user_id),
+        target: Some(id.to_string()),
+        ..Entry::default()
+    };
+    audit::record(&mut conn, entry).await?;
     service(&state)?.sessions.invalidate(&hash);
     Ok(StatusCode::NO_CONTENT)
 }

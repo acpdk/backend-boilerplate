@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.secret, t.last_step, u.email FROM identity.totp t JOIN identity.users u ON u.id = t.user_id\n         WHERE t.user_id = $1 AND (t.confirmed_at IS NOT NULL) = $2",
+  "query": "SELECT secret, last_step FROM identity.totp WHERE user_id = $1 AND (confirmed_at IS NOT NULL) = $2",
   "describe": {
     "columns": [
       {
@@ -24,17 +24,6 @@
             "name": "last_step"
           }
         }
-      },
-      {
-        "ordinal": 2,
-        "name": "email",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "identity.users",
-            "name": "email"
-          }
-        }
       }
     ],
     "parameters": {
@@ -45,9 +34,8 @@
     },
     "nullable": [
       false,
-      false,
       false
     ]
   },
-  "hash": "50d832e0a4cfd0069108e0d49d5fc4ab1d5030beed152d54e5265c10ab08cb1a"
+  "hash": "89385ba62f0c93154b135896a5bb10cd97a439cc15de442d1b149078e604e07e"
 }

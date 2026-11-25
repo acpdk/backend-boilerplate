@@ -1,3 +1,4 @@
+mod data;
 mod paddle;
 mod plans;
 mod routes;
@@ -125,6 +126,10 @@ impl Module for Billing {
             .route("/orgs/{org_id}/billing", get(routes::overview))
             .route("/orgs/{org_id}/billing/portal", post(routes::portal))
             .route("/webhooks/paddle", post(routes::webhook))
+    }
+
+    fn personal_data(&self) -> Option<Arc<dyn kernel::privacy::PersonalData>> {
+        Some(Arc::new(data::BillingData))
     }
 
     fn jobs(&self) -> Vec<JobSpec> {

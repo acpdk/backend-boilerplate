@@ -13,6 +13,7 @@ pub(crate) enum Email {
     RecoveryCodeUsed { remaining: i64 },
     PasskeyAdded,
     PasskeyRemoved,
+    NewSignIn { network: String },
 }
 
 fn notice(subject: &str, heading: &str, paragraphs: &[&str], action: Option<(&str, &str)>) -> Notice {
@@ -104,6 +105,15 @@ impl Email {
                 &["If this was not you, reset your password now."],
                 None,
             ),
+            Self::NewSignIn { network } => notice(
+                "New sign-in to your account",
+                "New sign-in from an unfamiliar network",
+                &[
+                    &format!("Your account was accessed from network {network}."),
+                    "If this was not you, reset your password and review your devices.",
+                ],
+                None,
+            ),
         }
     }
 
@@ -190,6 +200,15 @@ impl Email {
                 &["Si no fuiste tú, restablece tu contraseña ahora."],
                 None,
             ),
+            Self::NewSignIn { network } => notice(
+                "Nuevo inicio de sesión en tu cuenta",
+                "Inicio de sesión desde una red desconocida",
+                &[
+                    &format!("Se ha accedido a tu cuenta desde la red {network}."),
+                    "Si no fuiste tú, restablece tu contraseña y revisa tus dispositivos.",
+                ],
+                None,
+            ),
         }
     }
 }
@@ -213,6 +232,7 @@ mod tests {
             Email::RecoveryCodeUsed { remaining: 3 },
             Email::PasskeyAdded,
             Email::PasskeyRemoved,
+            Email::NewSignIn { network: "203.0.113.0/24".into() },
         ];
         for email in emails {
             let (en, es) = (email.notice("en"), email.notice("es"));

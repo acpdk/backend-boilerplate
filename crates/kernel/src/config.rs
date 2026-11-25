@@ -34,6 +34,11 @@ pub struct Config {
     pub database_url: String,
     pub database_password: Option<Secret>,
     pub database_max_connections: u32,
+    pub vault_database_url: Option<String>,
+    pub vault_database_password: Option<Secret>,
+    pub master_key: [u8; 32],
+    pub blind_index_key: [u8; 32],
+    pub audit_retention_days: u32,
     pub request_timeout: Duration,
     pub body_limit: usize,
     pub concurrency_limit: usize,
@@ -76,12 +81,42 @@ impl Config {
             database_url,
             database_password: source.secret("APP_DATABASE_PASSWORD")?,
             database_max_connections: source.or("APP_DATABASE_MAX_CONNECTIONS", 16)?,
+            vault_database_url: vault_url(source, production)?,
+            vault_database_password: source.secret("APP_VAULT_DATABASE_PASSWORD")?,
+            master_key: key(source, "APP_MASTER_KEY")?,
+            blind_index_key: key(source, "APP_BLIND_INDEX_KEY")?,
+            audit_retention_days: source.or("APP_AUDIT_RETENTION_DAYS", 365)?,
             request_timeout: Duration::from_millis(source.or("APP_REQUEST_TIMEOUT_MS", 10_000)?),
             body_limit: source.or("APP_BODY_LIMIT_BYTES", 1_048_576)?,
             concurrency_limit: source.or("APP_CONCURRENCY_LIMIT", 1024)?,
             job_concurrency: source.or("APP_JOB_CONCURRENCY", 8)?,
             log_json: source.or::<String>("APP_LOG_FORMAT", "json".into())? != "pretty",
         })
+    }
+}
+
+fn key(source: &Env, name: &'static str) -> Result<[u8; 32], ConfigError> {
+    let secret = source.secret(name)?.ok_or(ConfigError::Missing(name))?;
+    crate::vault::parse_key(name, &secret)
+}
+
+fn vault_url(source: &Env, production: bool) -> Result<Option<String>, ConfigError> {
+    let url: Option<String> = source.optional("APP_VAULT_DATABASE_URL")?;
+    match &url {
+        None if production => Err(ConfigError::Missing("APP_VAULT_DATABASE_URL")),
+        Some(value)
+            if production
+                && Url::parse(value)
+                    .map_err(|_| ConfigError::Invalid("APP_VAULT_DATABASE_URL"))?
+                    .password()
+                    .is_some() =>
+        {
+            Err(ConfigError::Insecure(
+                "APP_VAULT_DATABASE_URL",
+                "use APP_VAULT_DATABASE_PASSWORD_FILE for the password",
+            ))
+        }
+        _ => Ok(url),
     }
 }
 
@@ -161,9 +196,14 @@ mod tests {
         Config::from_env(&Env::new(move |key| map.get(key).cloned()))
     }
 
-    const BASE: [(&str, &str); 2] = [
+    const KEY: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+
+    const BASE: [(&str, &str); 5] = [
         ("APP_PUBLIC_ORIGIN", "https://app.example.com"),
         ("APP_DATABASE_URL", "postgres://app@localhost/app"),
+        ("APP_VAULT_DATABASE_URL", "postgres://app@localhost/vault"),
+        ("APP_MASTER_KEY", KEY),
+        ("APP_BLIND_INDEX_KEY", KEY),
     ];
 
     fn with(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
@@ -187,6 +227,16 @@ mod tests {
     fn production_rejects_inline_secrets() {
         let result = load(&with(&[("APP_ENV", "production"), ("APP_DATABASE_PASSWORD", "x")]));
         assert!(matches!(result, Err(ConfigError::Insecure("APP_DATABASE_PASSWORD", _))));
+        let result = load(&[
+            ("APP_ENV", "production"),
+            ("APP_PUBLIC_ORIGIN", "https://app.example.com"),
+            ("APP_DATABASE_URL", "postgres://app@localhost/app"),
+            ("APP_VAULT_DATABASE_URL", "postgres://app@localhost/vault"),
+            ("APP_MASTER_KEY", KEY),
+        ]);
+        assert!(matches!(result, Err(ConfigError::Insecure("APP_MASTER_KEY", _))));
+        let result = load(&with(&[("APP_ENV", "production"), ("APP_DATABASE_PASSWORD", "x")]));
+        assert!(matches!(result, Err(ConfigError::Insecure("APP_DATABASE_PASSWORD", _))));
     }
 
     #[test]
@@ -195,6 +245,7 @@ mod tests {
             ("APP_ENV", "production"),
             ("APP_PUBLIC_ORIGIN", "https://app.example.com"),
             ("APP_DATABASE_URL", "postgres://app:pw@localhost/app"),
+            ("APP_MASTER_KEY_FILE", "/nonexistent"),
         ]);
         assert!(matches!(result, Err(ConfigError::Insecure("APP_DATABASE_URL", _))));
     }
@@ -215,6 +266,8 @@ mod tests {
             ("APP_ENV", "development"),
             ("APP_PUBLIC_ORIGIN", "https://app.example.com/api"),
             ("APP_DATABASE_URL", "postgres://app@localhost/app"),
+            ("APP_MASTER_KEY", KEY),
+            ("APP_BLIND_INDEX_KEY", KEY),
         ]);
         assert!(matches!(result, Err(ConfigError::Invalid("APP_PUBLIC_ORIGIN"))));
     }
@@ -224,13 +277,23 @@ mod tests {
         let path = env::temp_dir().join(format!("secret-{}", std::process::id()));
         fs::write(&path, "s3cret\n").unwrap();
         let file = path.to_string_lossy().into_owned();
+        let key_path = env::temp_dir().join(format!("key-{}", std::process::id()));
+        fs::write(&key_path, format!("{KEY}\n")).unwrap();
+        let key_file = key_path.to_string_lossy().into_owned();
         let map: HashMap<&str, String> = with(&[("APP_ENV", "production")])
             .into_iter()
+            .filter(|(k, _)| !k.ends_with("_KEY"))
             .map(|(k, v)| (k, v.to_owned()))
-            .chain([("APP_DATABASE_PASSWORD_FILE", file)])
+            .chain([
+                ("APP_DATABASE_PASSWORD_FILE", file.clone()),
+                ("APP_MASTER_KEY_FILE", key_file.clone()),
+                ("APP_BLIND_INDEX_KEY_FILE", key_file.clone()),
+            ])
             .collect();
         let config = Config::from_env(&Env::new(move |key| map.get(key).cloned())).unwrap();
         assert_eq!(config.database_password.unwrap().expose(), "s3cret");
+        assert_eq!(config.master_key[31], 1);
         fs::remove_file(path).unwrap();
+        fs::remove_file(key_path).unwrap();
     }
 }

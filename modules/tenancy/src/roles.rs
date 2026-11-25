@@ -86,6 +86,7 @@ pub(crate) async fn create(
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| conflict(error, "a role with this name already exists"))?;
+    member.audit(&mut tx, "tenancy.role_created", Some(id.to_string())).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
@@ -113,6 +114,7 @@ pub(crate) async fn update(
     if updated.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
+    member.audit(&mut tx, "tenancy.role_updated", Some(role_id.to_string())).await?;
     tx.commit().await?;
     service(&state)?.forget_org(member.org_id);
     Ok(StatusCode::NO_CONTENT)
@@ -136,6 +138,7 @@ pub(crate) async fn delete(
     if deleted.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
+    member.audit(&mut tx, "tenancy.role_deleted", Some(role_id.to_string())).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

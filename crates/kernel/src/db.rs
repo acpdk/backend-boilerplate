@@ -21,12 +21,43 @@ pub async fn connect(config: &Config) -> Result<PgPool, sqlx::Error> {
         .await
 }
 
+pub async fn connect_vault(config: &Config, main: &PgPool) -> Result<PgPool, sqlx::Error> {
+    let Some(url) = &config.vault_database_url else {
+        return Ok(main.clone());
+    };
+    let mut options: PgConnectOptions = url.parse()?;
+    if let Some(password) = &config.vault_database_password {
+        options = options.password(password.expose());
+    }
+    PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect_with(options)
+        .await
+}
+
+#[must_use]
+pub fn vault_migrator() -> Migrator {
+    Migrator {
+        migrations: VAULT_MIGRATIONS.migrations.clone(),
+        table_name: Cow::Borrowed("_vault_migrations"),
+        ..Migrator::DEFAULT
+    }
+}
+
+static VAULT_MIGRATIONS: Migrator = sqlx::migrate!("./vault_migrations");
+
 pub async fn tenant_tx(db: &PgPool, org_id: Uuid) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     scoped_tx(db, "app.org_id", org_id).await
 }
 
 pub async fn user_tx(db: &PgPool, user_id: Uuid) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     scoped_tx(db, "app.user_id", user_id).await
+}
+
+pub async fn scope_user(conn: &mut sqlx::PgConnection, user_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query!("SELECT set_config('app.user_id', $1, true)", user_id.to_string()).fetch_one(conn).await?;
+    Ok(())
 }
 
 async fn scoped_tx(

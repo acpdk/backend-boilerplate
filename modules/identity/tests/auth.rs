@@ -290,3 +290,49 @@ async fn rejects_cross_site_cookie_requests(db: PgPool) {
         .await;
     assert_eq!(response.status, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = false)]
+async fn personal_data_is_encrypted_at_rest(db: PgPool) {
+    let app = app(db.clone()).await;
+    let session = register(&app, "ada@example.com").await;
+    post(&app, "/auth/totp", json!({}), Some(&session)).await;
+    let dump: String = sqlx::query_scalar(
+        "SELECT string_agg(encode(email_index, 'escape') || encode(email_sealed, 'escape') || coalesce(encode(name_sealed, 'escape'), ''), '')
+         FROM identity.users",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(!dump.contains("ada@example.com") && !dump.contains("Ada"));
+    let secret: Vec<u8> =
+        sqlx::query_scalar("SELECT secret FROM identity.totp").fetch_one(&db).await.unwrap();
+    assert_eq!(secret[0], 1);
+    assert_eq!(get(&app, "/me", Some(&session)).await.body["email"], "ada@example.com");
+}
+
+#[sqlx::test(migrations = false)]
+async fn alerts_on_sign_in_from_a_new_network(db: PgPool) {
+    let app = app(db.clone()).await;
+    register(&app, "ada@example.com").await;
+    let credentials = json!({ "email": "ada@example.com", "password": PASSWORD });
+    app.request(Method::POST, "/api/v1/auth/login", Some(credentials.clone()), None).await;
+    app.send(
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(credentials),
+        None,
+        &[("cf-connecting-ip", "198.51.100.9")],
+    )
+    .await;
+    app.run_jobs().await;
+    let alerts: Vec<_> =
+        app.outbox.messages().into_iter().filter(|m| m.subject == "New sign-in to your account").collect();
+    assert_eq!(alerts.len(), 1);
+    assert!(alerts[0].text.contains("198.51.100.0/24"));
+    let logins: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM kernel.audit_log WHERE action = 'identity.login'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(logins, 3);
+}

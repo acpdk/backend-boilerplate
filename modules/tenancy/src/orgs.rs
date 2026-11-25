@@ -5,7 +5,12 @@ use axum::{
     http::StatusCode,
 };
 use identity::{Authenticated, UserRegistered};
-use kernel::{AppError, AppState, Event, db, http::Json};
+use kernel::{
+    AppError, AppState, Event,
+    audit::{self, Entry},
+    db,
+    http::Json,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -92,6 +97,11 @@ async fn create(state: &AppState, name: &str, owner: Uuid, personal: bool) -> Re
     .execute(&mut *tx)
     .await?;
     state.jobs.publish(&mut tx, &OrgCreated { org_id }).await?;
+    audit::record(
+        &mut tx,
+        Entry { action: "tenancy.org_created", actor: Some(owner), org: Some(org_id), ..Entry::default() },
+    )
+    .await?;
     tx.commit().await?;
     Ok(Some(org_id))
 }
@@ -203,6 +213,7 @@ pub(crate) async fn update(
     )
     .execute(&mut *tx)
     .await?;
+    member.audit(&mut tx, "tenancy.org_updated", None).await?;
     tx.commit().await?;
     service(&state)?.forget_org(member.org_id);
     Ok(StatusCode::NO_CONTENT)
@@ -221,6 +232,7 @@ pub(crate) async fn delete(State(state): State<AppState>, member: Member) -> Res
         return Err(AppError::Conflict("personal organizations cannot be deleted".into()));
     }
     state.jobs.publish(&mut tx, &OrgDeleted { org_id: member.org_id }).await?;
+    member.audit(&mut tx, "tenancy.org_deleted", None).await?;
     tx.commit().await?;
     service(&state)?.forget_org(member.org_id);
     Ok(StatusCode::NO_CONTENT)
@@ -251,8 +263,11 @@ pub(crate) async fn members(
     .fetch_all(&mut *tx)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.user_id).collect();
-    let profiles: HashMap<Uuid, identity::UserProfile> =
-        identity::find_users(&mut tx, &ids).await?.into_iter().map(|profile| (profile.id, profile)).collect();
+    let profiles: HashMap<Uuid, identity::UserProfile> = identity::find_users(&state, &mut tx, &ids)
+        .await?
+        .into_iter()
+        .map(|profile| (profile.id, profile))
+        .collect();
     tx.commit().await?;
     let members: Vec<MemberInfo> = rows
         .into_iter()
@@ -345,6 +360,7 @@ pub(crate) async fn change_role(
     )
     .execute(&mut *tx)
     .await?;
+    member.audit(&mut tx, "tenancy.member_role_changed", Some(user_id.to_string())).await?;
     tx.commit().await?;
     service(&state)?.forget(member.org_id, user_id);
     Ok(StatusCode::NO_CONTENT)
@@ -380,6 +396,7 @@ pub(crate) async fn remove_member(
     )
     .execute(&mut *tx)
     .await?;
+    member.audit(&mut tx, "tenancy.member_removed", Some(user_id.to_string())).await?;
     tx.commit().await?;
     service(&state)?.forget(member.org_id, user_id);
     Ok(StatusCode::NO_CONTENT)
@@ -412,6 +429,7 @@ pub(crate) async fn transfer(
     )
     .execute(&mut *tx)
     .await?;
+    member.audit(&mut tx, "tenancy.ownership_transferred", Some(input.user_id.to_string())).await?;
     tx.commit().await?;
     let service = service(&state)?;
     service.forget(member.org_id, me);

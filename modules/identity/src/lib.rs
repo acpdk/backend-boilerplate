@@ -1,8 +1,10 @@
 mod account;
+mod data;
 mod emails;
 mod mfa;
 mod passkeys;
 mod password;
+mod profile;
 mod service;
 mod session;
 
@@ -12,10 +14,13 @@ use axum::{
     Router,
     routing::{delete, get, post},
 };
-use kernel::{AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger};
+use kernel::{
+    AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger, privacy::PersonalData,
+};
 use sqlx::migrate::Migrator;
 
-pub use account::{UserProfile, UserRegistered, find_user, find_users, normalize_email};
+pub use account::{UserRegistered, normalize_email};
+pub use profile::{UserProfile, find_user, find_users};
 pub use session::{Authenticated, RecentAuth, Session, SessionUser};
 
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
@@ -60,6 +65,10 @@ impl Module for Identity {
             .route("/auth/passkeys/login/start", post(passkeys::login_start))
             .route("/auth/passkeys/login/finish", post(passkeys::login_finish))
             .route("/me", get(account::me).patch(account::update_me))
+    }
+
+    fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {
+        Some(Arc::new(data::IdentityData))
     }
 
     fn jobs(&self) -> Vec<JobSpec> {

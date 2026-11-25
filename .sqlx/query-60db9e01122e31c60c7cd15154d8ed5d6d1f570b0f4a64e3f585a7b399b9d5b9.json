@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()\n         RETURNING email, role_id",
+  "query": "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()\n         RETURNING email_index, role_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "email",
-        "type_info": "Text",
+        "name": "email_index",
+        "type_info": "Bytea",
         "origin": {
           "Table": {
             "table": "tenancy.invitations",
-            "name": "email"
+            "name": "email_index"
           }
         }
       },
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "034e5e62e5d4004bc304c7799c9362e85f77e627f9682d18729dbfffbf0948dd"
+  "hash": "60db9e01122e31c60c7cd15154d8ed5d6d1f570b0f4a64e3f585a7b399b9d5b9"
 }

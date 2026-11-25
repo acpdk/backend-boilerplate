@@ -7,8 +7,9 @@ use totp_rs::{Builder, Secret, Totp};
 use uuid::Uuid;
 
 use crate::{
-    account::{notify_user, session_response},
+    account::{alert, session_response},
     emails::Email,
+    profile,
     service::service,
     session::{self, RecentAuth, Session},
 };
@@ -50,16 +51,16 @@ pub(crate) async fn setup(
     let random: [u8; 20] = rand::rng().random();
     let bytes = random.to_vec();
     let secret = Secret::from(random);
-    let email = sqlx::query_scalar!("SELECT email FROM identity.users WHERE id = $1", session.user_id)
-        .fetch_one(&state.db)
-        .await?;
+    let mut conn = state.db.acquire().await?;
+    let email = profile::require(&state, &mut conn, session.user_id).await?.email;
+    let sealed = state.vault()?.encrypt(session.user_id, profile::TOTP_SECRET, &secret.to_base32()).await?;
     let stored = sqlx::query!(
         "INSERT INTO identity.totp (user_id, secret) VALUES ($1, $2)
          ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret WHERE identity.totp.confirmed_at IS NULL",
         session.user_id,
-        bytes
+        sealed
     )
-    .execute(&state.db)
+    .execute(&mut *conn)
     .await?;
     if stored.rows_affected() == 0 {
         return Err(AppError::Conflict("two-factor authentication is already enabled".into()));
@@ -78,15 +79,20 @@ async fn check_totp(state: &AppState, user_id: Uuid, code: &str, confirmed: bool
     let service = service(state)?;
     service.mfa_attempts.hit(&user_id.to_string())?;
     let row = sqlx::query!(
-        "SELECT t.secret, t.last_step, u.email FROM identity.totp t JOIN identity.users u ON u.id = t.user_id
-         WHERE t.user_id = $1 AND (t.confirmed_at IS NOT NULL) = $2",
+        "SELECT secret, last_step FROM identity.totp WHERE user_id = $1 AND (confirmed_at IS NOT NULL) = $2",
         user_id,
         confirmed
     )
     .fetch_optional(&state.db)
     .await?
     .ok_or(AppError::Unauthenticated)?;
-    let step = totp(row.secret, &row.email, &service.product)?
+    let encoded = state
+        .vault()?
+        .decrypt(user_id, profile::TOTP_SECRET, &row.secret)
+        .await?
+        .ok_or(AppError::Unauthenticated)?;
+    let secret = Secret::try_from_base32(&encoded).map_err(AppError::internal)?;
+    let step = totp(secret.as_bytes().to_vec(), "account", &service.product)?
         .check(code.trim(), now())
         .ok_or(AppError::Unauthenticated)?;
     let step = i64::try_from(step).map_err(AppError::internal)?;
@@ -126,7 +132,7 @@ pub(crate) async fn confirm(
     .await?;
     let service = service(&state)?;
     let token = session::elevate(&mut tx, service, &session).await?;
-    notify_user(&state, &mut tx, session.user_id, &Email::TotpEnabled).await?;
+    alert(&state, &mut tx, session.user_id, "identity.totp_enabled", &Email::TotpEnabled).await?;
     tx.commit().await?;
     Ok(session_response(&token, service, json!({ "recovery_codes": codes })))
 }
@@ -140,7 +146,7 @@ pub(crate) async fn disable(
     sqlx::query!("DELETE FROM identity.recovery_codes WHERE user_id = $1", session.user_id)
         .execute(&mut *tx)
         .await?;
-    notify_user(&state, &mut tx, session.user_id, &Email::TotpDisabled).await?;
+    alert(&state, &mut tx, session.user_id, "identity.totp_disabled", &Email::TotpDisabled).await?;
     tx.commit().await?;
     service(&state)?.sessions.invalidate_all();
     Ok(StatusCode::NO_CONTENT)
@@ -181,7 +187,14 @@ pub(crate) async fn verify_recovery(
         return Err(AppError::Unauthenticated);
     }
     let token = session::elevate(&mut tx, service, &session).await?;
-    notify_user(&state, &mut tx, session.user_id, &Email::RecoveryCodeUsed { remaining }).await?;
+    alert(
+        &state,
+        &mut tx,
+        session.user_id,
+        "identity.recovery_code_used",
+        &Email::RecoveryCodeUsed { remaining },
+    )
+    .await?;
     tx.commit().await?;
     Ok(session_response(
         &token,

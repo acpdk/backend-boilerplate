@@ -4,7 +4,9 @@ use axum::{
 };
 use identity::Authenticated;
 use kernel::{
-    AppError, AppState, db,
+    AppError, AppState,
+    audit::{self, Entry},
+    db,
     http::Json,
     mail::{Action, Message, Notice, queue_mail},
     token,
@@ -36,6 +38,7 @@ pub(crate) async fn create(
     member.require(MEMBERS_INVITE)?;
     let inviter = member.user()?.user_id;
     let email = identity::normalize_email(&input.email)?;
+    let vault = state.vault()?;
     let mut tx = member.tx(&state.db).await?;
     let role = sqlx::query!(
         "SELECT r.builtin, r.permissions, o.name AS org_name FROM tenancy.roles r
@@ -54,13 +57,14 @@ pub(crate) async fn create(
     }
     let token = format!("{}.{}", member.org_id.simple(), token::random_token());
     let id = sqlx::query_scalar!(
-        "INSERT INTO tenancy.invitations (org_id, email, role_id, token_hash, invited_by, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
-         ON CONFLICT (org_id, email) DO UPDATE SET role_id = excluded.role_id, token_hash = excluded.token_hash,
+        "INSERT INTO tenancy.invitations (org_id, email_index, email_sealed, role_id, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))
+         ON CONFLICT (org_id, email_index) DO UPDATE SET role_id = excluded.role_id, token_hash = excluded.token_hash,
            invited_by = excluded.invited_by, expires_at = excluded.expires_at
          RETURNING id",
         member.org_id,
-        email,
+        vault.blind_index(&email),
+        vault.encrypt(member.org_id, INVITATION_EMAIL, &email).await?,
         input.role_id,
         token::hash_token(&token),
         inviter,
@@ -69,11 +73,13 @@ pub(crate) async fn create(
     .fetch_one(&mut *tx)
     .await?;
     let link = format!("{}/accept-invitation#token={token}", service(&state)?.origin);
-    let locale =
-        identity::find_user(&mut tx, inviter).await?.map_or_else(|| "en".to_owned(), |user| user.locale);
+    let locale = identity::find_user(&state, &mut tx, inviter)
+        .await?
+        .map_or_else(|| "en".to_owned(), |user| user.locale);
     let message =
         Message::notice(&state, &locale, &email, &invitation_notice(&locale, &role.org_name, link))?;
     queue_mail(&state, &mut tx, &message).await?;
+    member.audit(&mut tx, "tenancy.invitation_created", Some(id.to_string())).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
@@ -100,6 +106,8 @@ fn invitation_notice(locale: &str, org: &str, url: String) -> Notice {
     }
 }
 
+const INVITATION_EMAIL: &str = "tenancy.invitations.email";
+
 #[derive(Serialize)]
 pub(crate) struct Invitation {
     id: Uuid,
@@ -115,15 +123,21 @@ pub(crate) async fn list(
 ) -> Result<Json<Vec<Invitation>>, AppError> {
     member.require(MEMBERS_READ)?;
     let mut tx = member.tx(&state.db).await?;
-    let invitations = sqlx::query_as!(
-        Invitation,
-        "SELECT id, email, role_id, expires_at FROM tenancy.invitations WHERE org_id = $1 AND expires_at > now()
+    let rows = sqlx::query!(
+        "SELECT id, email_sealed, role_id, expires_at FROM tenancy.invitations WHERE org_id = $1 AND expires_at > now()
          ORDER BY created_at",
         member.org_id
     )
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+    let vault = state.vault()?;
+    let mut invitations = Vec::with_capacity(rows.len());
+    for row in rows {
+        let email =
+            vault.decrypt(member.org_id, INVITATION_EMAIL, &row.email_sealed).await?.unwrap_or_default();
+        invitations.push(Invitation { id: row.id, email, role_id: row.role_id, expires_at: row.expires_at });
+    }
     Ok(Json(invitations))
 }
 
@@ -141,6 +155,7 @@ pub(crate) async fn revoke(
     if deleted.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
+    member.audit(&mut tx, "tenancy.invitation_revoked", Some(id.to_string())).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -162,15 +177,16 @@ pub(crate) async fn accept(
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let invitation = sqlx::query!(
         "DELETE FROM tenancy.invitations WHERE token_hash = $1 AND org_id = $2 AND expires_at > now()
-         RETURNING email, role_id",
+         RETURNING email_index, role_id",
         token::hash_token(&input.token),
         org_id
     )
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(invalid)?;
-    let user = identity::find_user(&mut tx, session.user_id).await?.ok_or(AppError::Unauthenticated)?;
-    if !user.email_verified || user.email != invitation.email {
+    let user =
+        identity::find_user(&state, &mut tx, session.user_id).await?.ok_or(AppError::Unauthenticated)?;
+    if !user.email_verified || state.vault()?.blind_index(&user.email) != invitation.email_index {
         return Err(AppError::Forbidden);
     }
     sqlx::query!(
@@ -180,6 +196,16 @@ pub(crate) async fn accept(
         invitation.role_id
     )
     .execute(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx,
+        Entry {
+            action: "tenancy.invitation_accepted",
+            actor: Some(session.user_id),
+            org: Some(org_id),
+            ..Entry::default()
+        },
+    )
     .await?;
     tx.commit().await?;
     service(&state)?.forget(org_id, session.user_id);

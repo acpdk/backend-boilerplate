@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM identity.totp WHERE user_id = $1 AND confirmed_at IS NOT NULL) AS \"mfa!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "mfa!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "caf50485bbeabfea7bf38802b1e439e0b74ae27821174f8dde11d5ad87ccfe05"
+}

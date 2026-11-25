@@ -294,6 +294,7 @@ async fn finish(db: &PgPool, id: Uuid, next: NextState) -> Result<(), sqlx::Erro
              run_at = now() + make_interval(secs => $3),
              attempts = CASE WHEN $4 THEN 0 ELSE attempts END,
              last_error = $5,
+             payload = CASE WHEN $2 = 'done' THEN 'null'::jsonb ELSE payload END,
              locked_until = NULL,
              finished_at = CASE WHEN $2 IN ('done', 'dead') THEN now() END
          WHERE id = $1",

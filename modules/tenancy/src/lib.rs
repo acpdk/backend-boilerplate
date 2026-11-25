@@ -1,4 +1,5 @@
 mod api_keys;
+mod data;
 mod invitations;
 mod member;
 mod orgs;
@@ -11,7 +12,9 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use identity::UserRegistered;
-use kernel::{AppState, Env, Event, JobSpec, Module, Permission, Services, StartupError, Trigger};
+use kernel::{
+    AppState, Env, Event, JobSpec, Module, Permission, Services, StartupError, Trigger, privacy::PersonalData,
+};
 use sqlx::migrate::Migrator;
 
 pub use member::{Actor, Member};
@@ -64,6 +67,10 @@ impl Module for Tenancy {
             .route("/orgs/{org_id}/api-keys", get(api_keys::list).post(api_keys::create))
             .route("/orgs/{org_id}/api-keys/{id}", delete(api_keys::revoke))
             .route("/invitations/accept", post(invitations::accept))
+    }
+
+    fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {
+        Some(Arc::new(data::TenancyData))
     }
 
     fn jobs(&self) -> Vec<JobSpec> {

@@ -18,6 +18,7 @@ mail = { path = "modules/mail" }
 billing = { path = "modules/billing" }
 axum = { version = "0.8.9", features = ["macros", "http2"] }
 http = "1.5.0"
+aes-gcm = "0.11.1"
 argon2 = "0.6.0"
 askama = "0.16.1"
 hmac = "0.13.0"

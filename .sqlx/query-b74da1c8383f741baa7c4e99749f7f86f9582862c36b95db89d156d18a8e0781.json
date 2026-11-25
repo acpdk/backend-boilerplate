@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT email FROM identity.users WHERE id = $1",
+  "query": "SELECT created_at FROM identity.users WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "email",
-        "type_info": "Text",
+        "name": "created_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "identity.users",
-            "name": "email"
+            "name": "created_at"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "cc6a3666a4c78a43f2861ce4b804f606da4059e830bc8c03fbfcc54668b1ceb6"
+  "hash": "b74da1c8383f741baa7c4e99749f7f86f9582862c36b95db89d156d18a8e0781"
 }

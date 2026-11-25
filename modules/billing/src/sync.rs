@@ -1,5 +1,9 @@
 use axum::http::Method;
-use kernel::{AppError, AppState, Event, db};
+use kernel::{
+    AppError, AppState, Event,
+    audit::{self, Entry},
+    db,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tenancy::OrgDeleted;
@@ -68,6 +72,13 @@ pub(crate) async fn apply(
         == 1;
     if applied {
         state.jobs.publish(&mut tx, &SubscriptionChanged { org_id }).await?;
+        let entry = Entry {
+            action: "billing.subscription_changed",
+            org: Some(org_id),
+            target: Some(format!("{} {}", subscription.id, subscription.status)),
+            ..Entry::default()
+        };
+        audit::record(&mut tx, entry).await?;
     }
     tx.commit().await?;
     service(state)?.forget(org_id);

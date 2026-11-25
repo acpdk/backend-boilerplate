@@ -36,7 +36,7 @@ impl Resend {
 
     async fn deliver(&self, state: &AppState, message: &Message) -> Result<(), AppError> {
         let mut conn = state.db.acquire().await?;
-        if is_suppressed(&mut conn, &message.to).await? {
+        if is_suppressed(state.vault()?, &mut conn, &message.to).await? {
             tracing::info!(message_id = %message.id, "recipient suppressed, mail skipped");
             return Ok(());
         }
@@ -97,8 +97,9 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn skips_suppressed_recipients_without_calling_resend(db: sqlx::PgPool) {
+        let vault = kernel::Vault::new(db.clone(), &[1; 32], [2; 32]).unwrap();
         let mut conn = db.acquire().await.unwrap();
-        crate::suppression::suppress(&mut conn, &["ada@example.com".into()], "bounce").await.unwrap();
+        crate::suppression::suppress(&vault, &mut conn, &["ada@example.com".into()], "bounce").await.unwrap();
         drop(conn);
         let resend = Resend {
             outbound: Outbound::new(&[]).unwrap(),
@@ -106,7 +107,10 @@ mod tests {
             from: "App <no-reply@example.com>".into(),
             reply_to: None,
         };
-        let state = kernel::testing::state(db, []);
+        let mut state = kernel::testing::state(db, []);
+        let mut services = kernel::Services::default();
+        services.insert(std::sync::Arc::new(vault));
+        state.services = std::sync::Arc::new(services);
         let message = |to: &str| Message {
             id: uuid::Uuid::now_v7(),
             to: to.into(),

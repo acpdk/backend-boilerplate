@@ -30,13 +30,14 @@ CREATE INDEX memberships_user ON tenancy.memberships (user_id);
 CREATE TABLE tenancy.invitations (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     org_id uuid NOT NULL REFERENCES tenancy.organizations ON DELETE CASCADE,
-    email text NOT NULL,
+    email_index bytea NOT NULL,
+    email_sealed bytea NOT NULL,
     role_id uuid NOT NULL REFERENCES tenancy.roles ON DELETE CASCADE,
     token_hash bytea NOT NULL UNIQUE,
     invited_by uuid REFERENCES identity.users ON DELETE SET NULL,
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (org_id, email)
+    UNIQUE (org_id, email_index)
 );
 
 CREATE TABLE tenancy.api_keys (

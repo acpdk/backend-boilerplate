@@ -53,7 +53,7 @@ fn bounce(to: &str, kind: &str) -> Value {
 
 async fn suppressed(app: &TestApp, email: &str) -> bool {
     let mut conn = app.state.db.acquire().await.unwrap();
-    is_suppressed(&mut conn, email).await.unwrap()
+    is_suppressed(app.state.vault().unwrap(), &mut conn, email).await.unwrap()
 }
 
 #[sqlx::test(migrations = false)]

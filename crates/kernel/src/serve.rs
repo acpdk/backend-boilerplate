@@ -11,7 +11,8 @@ use tokio::{
 use sqlx::PgPool;
 
 use crate::{
-    AppState, Config, Env, Jobs, Module, Permissions, Services, StartupError, db, http, jobs, mail, telemetry,
+    AppState, Config, Env, Jobs, Module, Permissions, Services, StartupError, Vault, db, http, jobs, mail,
+    privacy::PersonalDataRegistry, telemetry,
 };
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
@@ -19,6 +20,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 pub async fn migrate(config: Config, modules: &[Box<dyn Module>]) -> Result<(), StartupError> {
     let db = db::connect(&config).await?;
     db::migrator(modules)?.run(&db).await?;
+    db::vault_migrator().run(&db::connect_vault(&config, &db).await?).await?;
     tracing::info!("migrations applied");
     Ok(())
 }
@@ -27,10 +29,15 @@ pub fn assemble(
     config: Config,
     env: &Env,
     db: PgPool,
+    vault_db: PgPool,
     modules: &[Box<dyn Module>],
     mut services: Services,
 ) -> Result<AppState, StartupError> {
     services.insert(Arc::new(Permissions::new(modules.iter().flat_map(|module| module.permissions()))?));
+    services.insert(Arc::new(Vault::new(vault_db, &config.master_key, config.blind_index_key)?));
+    services.insert(PersonalDataRegistry(Arc::new(
+        modules.iter().filter_map(|module| module.personal_data()).collect(),
+    )));
     for module in modules {
         module.init(env, &mut services)?;
     }
@@ -48,7 +55,8 @@ pub fn assemble(
 pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Result<(), StartupError> {
     let metrics = telemetry::init_metrics()?;
     let db = db::connect(&config).await?;
-    let state = assemble(config, env, db, modules, Services::default())?;
+    let vault_db = db::connect_vault(&config, &db).await?;
+    let state = assemble(config, env, db, vault_db, modules, Services::default())?;
     let (stop, stopped) = watch::channel(false);
 
     let metrics_router = Router::new().route("/metrics", get(move || async move { metrics.render() }));

@@ -17,8 +17,9 @@ use webauthn_rs::prelude::{
 };
 
 use crate::{
-    account::{notify_user, session_response},
+    account::{alert, session_response, signed_in},
     emails::Email,
+    profile,
     service::service,
     session::{self, Authenticated, RecentAuth},
 };
@@ -72,9 +73,9 @@ pub(crate) async fn register_start(
     RecentAuth(session): RecentAuth,
 ) -> Result<Json<Value>, AppError> {
     let service = service(&state)?;
-    let user = sqlx::query!("SELECT email, name FROM identity.users WHERE id = $1", session.user_id)
-        .fetch_one(&state.db)
-        .await?;
+    let mut conn = state.db.acquire().await?;
+    let user = profile::require(&state, &mut conn, session.user_id).await?;
+    drop(conn);
     let existing: Vec<CredentialID> = sqlx::query_scalar!(
         "SELECT credential_id FROM identity.passkeys WHERE user_id = $1",
         session.user_id
@@ -121,7 +122,7 @@ pub(crate) async fn register_finish(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::Conflict("passkey already registered".into()))?;
-    notify_user(&state, &mut tx, session.user_id, &Email::PasskeyAdded).await?;
+    alert(&state, &mut tx, session.user_id, "identity.passkey_added", &Email::PasskeyAdded).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
@@ -164,7 +165,7 @@ pub(crate) async fn remove(
     if removed.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
-    notify_user(&state, &mut tx, session.user_id, &Email::PasskeyRemoved).await?;
+    alert(&state, &mut tx, session.user_id, "identity.passkey_removed", &Email::PasskeyRemoved).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -227,6 +228,7 @@ pub(crate) async fn login_finish(
     .execute(&mut *tx)
     .await?;
     let token = session::create(&mut tx, service, user_id, 2, &session::client(&headers, ip)).await?;
+    signed_in(&state, &mut tx, user_id, ip.0, "passkey").await?;
     tx.commit().await?;
     Ok(session_response(&token, service, json!({ "mfa_required": false })))
 }

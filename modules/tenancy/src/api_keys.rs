@@ -78,6 +78,7 @@ pub(crate) async fn create(
     )
     .fetch_one(&mut *tx)
     .await?;
+    member.audit(&mut tx, "tenancy.api_key_created", Some(id.to_string())).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "key": key }))))
 }
@@ -97,6 +98,7 @@ pub(crate) async fn revoke(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::NotFound)?;
+    member.audit(&mut tx, "tenancy.api_key_revoked", Some(id.to_string())).await?;
     tx.commit().await?;
     service(&state)?.forget_key(&hash);
     Ok(StatusCode::NO_CONTENT)

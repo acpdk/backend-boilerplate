@@ -26,6 +26,8 @@ pub fn env(overrides: &[(&'static str, &'static str)]) -> Env {
             "APP_PUBLIC_ORIGIN" => Some(PUBLIC_ORIGIN.into()),
             "APP_DATABASE_URL" => Some("postgres://localhost/test".into()),
             "APP_JOB_CONCURRENCY" => Some("4".into()),
+            "APP_MASTER_KEY" => Some("6b".repeat(32)),
+            "APP_BLIND_INDEX_KEY" => Some("62".repeat(32)),
             _ => None,
         })
     })
@@ -100,6 +102,10 @@ pub async fn app(
     let migrator =
         db::migrator(&modules).unwrap_or_else(|error| unreachable!("migrations are valid: {error}"));
     migrator.run(&db).await.unwrap_or_else(|error| unreachable!("migrations apply: {error}"));
+    db::vault_migrator()
+        .run(&db)
+        .await
+        .unwrap_or_else(|error| unreachable!("vault migrations apply: {error}"));
     let db = PgPoolOptions::new()
         .max_connections(8)
         .after_connect(|conn, _| Box::pin(async move { conn.execute("SET ROLE app").await.map(|_| ()) }))
@@ -111,7 +117,7 @@ pub async fn app(
     services.insert(MailerService(Arc::new(outbox.clone())));
     let env = env(overrides);
     let config = Config::from_env(&env).unwrap_or_else(|error| unreachable!("test config is valid: {error}"));
-    let state = assemble(config, &env, db, &modules, services)
+    let state = assemble(config, &env, db.clone(), db, &modules, services)
         .unwrap_or_else(|error| unreachable!("test app assembles: {error}"));
     let router = http::router(state.clone(), &modules);
     TestApp { state, router, outbox }
@@ -140,8 +146,10 @@ impl TestApp {
         cookie: Option<String>,
         headers: &[(&str, &str)],
     ) -> TestResponse {
-        let mut builder =
-            Request::builder().method(method).uri(path).header("cf-connecting-ip", "203.0.113.7");
+        let mut builder = Request::builder().method(method).uri(path);
+        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("cf-connecting-ip")) {
+            builder = builder.header("cf-connecting-ip", "203.0.113.7");
+        }
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("sec-fetch-site")) {
             builder = builder.header("sec-fetch-site", "same-origin");
         }

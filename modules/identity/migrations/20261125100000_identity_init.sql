@@ -3,8 +3,9 @@ GRANT USAGE ON SCHEMA identity TO app;
 
 CREATE TABLE identity.users (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
-    email text NOT NULL UNIQUE,
-    name text NOT NULL DEFAULT '',
+    email_index bytea NOT NULL UNIQUE,
+    email_sealed bytea NOT NULL,
+    name_sealed bytea,
     email_verified_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );

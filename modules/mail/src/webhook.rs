@@ -103,7 +103,7 @@ pub(crate) async fn receive(
         _ => None,
     };
     if let (true, Some(reason)) = (fresh, reason) {
-        suppress(&mut tx, &event.data.to, reason).await?;
+        suppress(state.vault()?, &mut tx, &event.data.to, reason).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

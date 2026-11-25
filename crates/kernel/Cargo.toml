@@ -13,7 +13,10 @@ workspace = true
 testing = []
 
 [dependencies]
+aes-gcm.workspace = true
 axum.workspace = true
+hex.workspace = true
+hmac.workspace = true
 askama.workspace = true
 base64.workspace = true
 moka.workspace = true

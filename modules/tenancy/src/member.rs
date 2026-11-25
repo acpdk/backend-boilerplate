@@ -54,6 +54,23 @@ impl Member {
         Ok(db::tenant_tx(db, self.org_id).await?)
     }
 
+    pub async fn audit(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        action: &str,
+        target: Option<String>,
+    ) -> Result<(), AppError> {
+        let (actor, target) = match &self.actor {
+            Actor::User(session) => (Some(session.user_id), target),
+            Actor::ApiKey(key) => (None, Some(format!("{} via api_key:{key}", target.unwrap_or_default()))),
+        };
+        kernel::audit::record(
+            conn,
+            kernel::audit::Entry { action, actor, org: Some(self.org_id), target, ..Default::default() },
+        )
+        .await
+    }
+
     pub(crate) fn registry(&self) -> &Permissions {
         &self.registry
     }
