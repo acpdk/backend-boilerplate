@@ -32,7 +32,7 @@ impl Service {
             Url::parse(&origin).map_err(|_| kernel::ConfigError::Invalid("APP_PUBLIC_ORIGIN"))?;
         let rp_id =
             origin_url.host_str().ok_or(kernel::ConfigError::Invalid("APP_PUBLIC_ORIGIN"))?.to_owned();
-        let product: String = env.or("IDENTITY_PRODUCT_NAME", "App".to_owned())?;
+        let product: String = env.or("APP_PRODUCT_NAME", "App".to_owned())?;
         let pepper = env.secret("IDENTITY_PASSWORD_PEPPER")?;
         if env.production() && pepper.is_none() {
             return Err(kernel::ConfigError::Missing("IDENTITY_PASSWORD_PEPPER_FILE").into());
@@ -67,6 +67,10 @@ impl Service {
             account_failures: RateLimiter::new(10, minutes(15)),
             mfa_attempts: RateLimiter::new(5, minutes(5)),
         })
+    }
+
+    pub fn page(&self, path: &str) -> String {
+        format!("{}/{path}", self.origin)
     }
 
     pub fn link(&self, path: &str, token: &str) -> String {

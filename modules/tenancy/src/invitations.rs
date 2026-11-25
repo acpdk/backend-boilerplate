@@ -6,7 +6,7 @@ use identity::Authenticated;
 use kernel::{
     AppError, AppState, db,
     http::Json,
-    mail::{Message, queue_mail},
+    mail::{Action, Message, Notice, queue_mail},
     token,
 };
 use serde::{Deserialize, Serialize};
@@ -69,14 +69,35 @@ pub(crate) async fn create(
     .fetch_one(&mut *tx)
     .await?;
     let link = format!("{}/accept-invitation#token={token}", service(&state)?.origin);
-    let message = Message {
-        to: email,
-        subject: format!("You are invited to {}", role.org_name),
-        text: format!("You have been invited to join {}. Accept within 7 days: {link}", role.org_name),
-    };
+    let locale =
+        identity::find_user(&mut tx, inviter).await?.map_or_else(|| "en".to_owned(), |user| user.locale);
+    let message =
+        Message::notice(&state, &locale, &email, &invitation_notice(&locale, &role.org_name, link))?;
     queue_mail(&state, &mut tx, &message).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+fn invitation_notice(locale: &str, org: &str, url: String) -> Notice {
+    let (subject, body, label) = if locale == "es" {
+        (
+            format!("Invitación a {org}"),
+            format!("Te han invitado a unirte a {org}. La invitación caduca en 7 días."),
+            "Aceptar invitación",
+        )
+    } else {
+        (
+            format!("You are invited to {org}"),
+            format!("You have been invited to join {org}. The invitation expires in 7 days."),
+            "Accept invitation",
+        )
+    };
+    Notice {
+        heading: subject.clone(),
+        subject,
+        paragraphs: vec![body],
+        action: Some(Action { label: label.to_owned(), url }),
+    }
 }
 
 #[derive(Serialize)]

@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 app.workspace = true
 identity.workspace = true
+mail.workspace = true
 tenancy.workspace = true
 kernel.workspace = true
 mimalloc.workspace = true

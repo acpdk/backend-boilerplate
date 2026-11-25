@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO mail.suppressions (email_hash, reason) SELECT unnest($1::bytea[]), $2 ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f59e407c0111757b23f684da07531b43c96415e807d64ceb0068d18b0747df5"
+}

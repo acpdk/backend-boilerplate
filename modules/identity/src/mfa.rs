@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     account::{notify_user, session_response},
+    emails::Email,
     service::service,
     session::{self, RecentAuth, Session},
 };
@@ -125,14 +126,7 @@ pub(crate) async fn confirm(
     .await?;
     let service = service(&state)?;
     let token = session::elevate(&mut tx, service, &session).await?;
-    notify_user(
-        &state,
-        &mut tx,
-        session.user_id,
-        "Two-factor authentication enabled",
-        "Two-factor authentication was enabled on your account.",
-    )
-    .await?;
+    notify_user(&state, &mut tx, session.user_id, &Email::TotpEnabled).await?;
     tx.commit().await?;
     Ok(session_response(&token, service, json!({ "recovery_codes": codes })))
 }
@@ -146,7 +140,7 @@ pub(crate) async fn disable(
     sqlx::query!("DELETE FROM identity.recovery_codes WHERE user_id = $1", session.user_id)
         .execute(&mut *tx)
         .await?;
-    notify_user(&state, &mut tx, session.user_id, "Two-factor authentication disabled", "Two-factor authentication was disabled on your account. If this was not you, reset your password now.").await?;
+    notify_user(&state, &mut tx, session.user_id, &Email::TotpDisabled).await?;
     tx.commit().await?;
     service(&state)?.sessions.invalidate_all();
     Ok(StatusCode::NO_CONTENT)
@@ -187,8 +181,7 @@ pub(crate) async fn verify_recovery(
         return Err(AppError::Unauthenticated);
     }
     let token = session::elevate(&mut tx, service, &session).await?;
-    let text = format!("A recovery code was used to sign in. {remaining} codes remain.");
-    notify_user(&state, &mut tx, session.user_id, "Recovery code used", &text).await?;
+    notify_user(&state, &mut tx, session.user_id, &Email::RecoveryCodeUsed { remaining }).await?;
     tx.commit().await?;
     Ok(session_response(
         &token,

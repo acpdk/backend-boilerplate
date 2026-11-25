@@ -24,9 +24,19 @@ impl RateLimiter {
         Self { counters, limit, window }
     }
 
-    pub fn hit(&self, key: &str) -> Result<(), AppError> {
+    #[must_use]
+    pub fn record(&self, key: &str) -> u32 {
         let counter = self.counters.get_with_by_ref(key, || Arc::new(AtomicU32::new(0)));
-        if counter.fetch_add(1, Ordering::Relaxed) >= self.limit {
+        counter.fetch_add(1, Ordering::Relaxed).saturating_add(1)
+    }
+
+    #[must_use]
+    pub fn limit(&self) -> u32 {
+        self.limit
+    }
+
+    pub fn hit(&self, key: &str) -> Result<(), AppError> {
+        if self.record(key) > self.limit {
             return Err(AppError::RateLimited { retry_after_secs: self.window.as_secs().max(1) });
         }
         Ok(())

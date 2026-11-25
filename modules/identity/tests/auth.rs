@@ -80,6 +80,35 @@ async fn signup_does_not_reveal_existing_accounts(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn emails_follow_the_user_locale(db: PgPool) {
+    let app = app(db).await;
+    let signup = json!({ "email": "lucia@example.com", "password": PASSWORD });
+    let response = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/signup",
+            Some(signup),
+            None,
+            &[("accept-language", "es-ES,es;q=0.9")],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+    app.run_jobs().await;
+    let message = app.outbox.last_to("lucia@example.com").unwrap();
+    assert_eq!(message.subject, "Verifica tu email");
+    assert!(message.html.unwrap().contains("lang=\"es\""));
+    let session =
+        post(&app, "/auth/verify-email", json!({ "token": link_token(&app, "lucia@example.com") }), None)
+            .await
+            .cookie("__Host-session")
+            .unwrap();
+    assert_eq!(get(&app, "/me", Some(&session)).await.body["locale"], "es");
+    let update =
+        app.request(Method::PATCH, "/api/v1/me", Some(json!({ "locale": "fr" })), Some(&session)).await;
+    assert_eq!(update.status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = false)]
 async fn rejects_weak_passwords(db: PgPool) {
     let app = app(db).await;
     let short =
@@ -113,6 +142,10 @@ async fn locks_account_after_repeated_failures(db: PgPool) {
         login(&app, "ada@example.com", "wrong password here!").await;
     }
     assert_eq!(login(&app, "ada@example.com", PASSWORD).await.status, StatusCode::TOO_MANY_REQUESTS);
+    app.run_jobs().await;
+    let locked: Vec<_> =
+        app.outbox.messages().into_iter().filter(|m| m.subject == "Sign-in temporarily blocked").collect();
+    assert_eq!(locked.len(), 1);
 }
 
 #[sqlx::test(migrations = false)]

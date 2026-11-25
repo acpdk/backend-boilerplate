@@ -1,4 +1,5 @@
 mod account;
+mod emails;
 mod mfa;
 mod passkeys;
 mod password;

@@ -596,6 +596,17 @@ Status: done. 69 tests across the workspace, and every module test runs under th
 
 Exit: verification and security-alert emails delivered in staging; bounce updates suppression.
 
+Status: done locally (80 tests); staging delivery needs a real Resend key and verified domain. Implementation notes:
+- Every email uses one shared layout (`kernel::mail::Notice` rendered by an askama template into HTML and plain text), so modules write typed content, not templates. Products that need bespoke designs can render their own `Message`.
+- Locales `en` and `es`. Users get a locale at signup (body field or `Accept-Language`) and can change it through `PATCH /me`. Each module keeps a typed catalog (`identity::emails::Email`), so a missing translation is a compile error rather than a blank email.
+- Each message carries a UUIDv7 id sent as Resend's `Idempotency-Key` (valid 24 h), so job retries never send duplicates.
+- Suppressions store SHA-256 of the normalized address, not the address itself. They come from permanent bounces, complaints and `email.suppressed` events. Suppressed recipients are skipped before any call to Resend.
+- Webhooks are verified with the Svix scheme (`svix-id.svix-timestamp.body`, HMAC-SHA256, 5 minute tolerance). Replays are dropped by event id, kept 30 days.
+- The lockout email is sent once, when an account reaches 10 failed sign-ins in 15 minutes.
+- Production requires `RESEND_API_KEY_FILE`, `RESEND_WEBHOOK_SECRET_FILE` and `MAIL_FROM`. Point the Resend webhook at `https://app.example.com/api/v1/webhooks/resend`.
+- Deferred: a per-message delivery log (`mail.messages`) and RFC 8058 one-click unsubscribe, both with marketing consent in phase 5.
+- `RUSTSEC-2026-0374` (`basic-toml`, unmaintained) is reported as a warning only. It is a build-time dependency of `askama_derive` and does not reach the binary.
+
 ### Phase 4 — Billing
 - Paddle customers, webhook ingestion, subscription state machine, reconciliation, `plans.toml`, `RequireEntitlement`, portal links
 

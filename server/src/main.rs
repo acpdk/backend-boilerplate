@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use identity::Identity;
 use kernel::{Config, Env, Kernel, Module, StartupError, telemetry};
+use mail::Mail;
 use tenancy::Tenancy;
 
 #[global_allocator]
@@ -32,7 +33,8 @@ async fn run() -> Result<(), StartupError> {
 }
 
 fn modules() -> Vec<Box<dyn Module>> {
-    let mut modules: Vec<Box<dyn Module>> = vec![Box::new(Kernel), Box::new(Identity), Box::new(Tenancy)];
+    let mut modules: Vec<Box<dyn Module>> =
+        vec![Box::new(Kernel), Box::new(Mail), Box::new(Identity), Box::new(Tenancy)];
     modules.extend(app::modules());
     modules
 }

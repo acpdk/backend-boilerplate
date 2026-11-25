@@ -18,6 +18,7 @@ use webauthn_rs::prelude::{
 
 use crate::{
     account::{notify_user, session_response},
+    emails::Email,
     service::service,
     session::{self, Authenticated, RecentAuth},
 };
@@ -120,14 +121,7 @@ pub(crate) async fn register_finish(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::Conflict("passkey already registered".into()))?;
-    notify_user(
-        &state,
-        &mut tx,
-        session.user_id,
-        "Passkey added",
-        "A new passkey was added to your account.",
-    )
-    .await?;
+    notify_user(&state, &mut tx, session.user_id, &Email::PasskeyAdded).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
@@ -170,14 +164,7 @@ pub(crate) async fn remove(
     if removed.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
-    notify_user(
-        &state,
-        &mut tx,
-        session.user_id,
-        "Passkey removed",
-        "A passkey was removed from your account.",
-    )
-    .await?;
+    notify_user(&state, &mut tx, session.user_id, &Email::PasskeyRemoved).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

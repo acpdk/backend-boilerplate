@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM mail.suppressions WHERE email_hash = $1) AS \"suppressed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "suppressed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1d142bf41609cd22d73a16b5f2851bba2f44de95858568524bc4b45298461f41"
+}

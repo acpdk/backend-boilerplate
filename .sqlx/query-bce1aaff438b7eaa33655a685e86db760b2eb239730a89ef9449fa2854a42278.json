@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.email_verified_at IS NOT NULL AS \"verified!\", p.hash AS \"hash?\",\n             EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS \"mfa!\"\n           FROM identity.users u LEFT JOIN identity.passwords p ON p.user_id = u.id\n           WHERE u.email = $1",
+  "query": "SELECT u.id, u.locale, u.email_verified_at IS NOT NULL AS \"verified!\", p.hash AS \"hash?\",\n             EXISTS (SELECT 1 FROM identity.totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS \"mfa!\"\n           FROM identity.users u LEFT JOIN identity.passwords p ON p.user_id = u.id\n           WHERE u.email = $1",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,23 @@
       },
       {
         "ordinal": 1,
+        "name": "locale",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.users",
+            "name": "locale"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "verified!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "hash?",
         "type_info": "Text",
         "origin": {
@@ -32,7 +43,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "mfa!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -45,10 +56,11 @@
     },
     "nullable": [
       false,
+      false,
       null,
       true,
       null
     ]
   },
-  "hash": "3d1035e0c7edc37bca056935bc9d5e5a8ebf29f8dfde72b5a23230b5f3786c7d"
+  "hash": "bce1aaff438b7eaa33655a685e86db760b2eb239730a89ef9449fa2854a42278"
 }

@@ -57,7 +57,7 @@ impl Outbox {
 }
 
 impl Mailer for Outbox {
-    fn send<'a>(&'a self, message: &'a Message) -> MailFuture<'a> {
+    fn send<'a>(&'a self, _: &'a AppState, message: &'a Message) -> MailFuture<'a> {
         if let Ok(mut messages) = self.0.lock() {
             messages.push(message.clone());
         }

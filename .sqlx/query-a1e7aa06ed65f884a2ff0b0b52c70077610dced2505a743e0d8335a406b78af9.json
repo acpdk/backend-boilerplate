@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE identity.users SET name = coalesce($2, name), locale = coalesce($3, locale) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a1e7aa06ed65f884a2ff0b0b52c70077610dced2505a743e0d8335a406b78af9"
+}
