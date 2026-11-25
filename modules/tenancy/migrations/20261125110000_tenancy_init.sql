@@ -6,6 +6,7 @@ CREATE TABLE tenancy.organizations (
     name text NOT NULL,
     personal_owner uuid UNIQUE REFERENCES identity.users ON DELETE CASCADE,
     require_mfa boolean NOT NULL DEFAULT false,
+    require_device_bound_admins boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 

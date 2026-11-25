@@ -50,6 +50,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p server -- migrate
+      - run: sqlx migrate run --ignore-missing --source modules/_template/migrations
       - run: cargo sqlx prepare --workspace --check
       - run: cargo run --locked -p server -- openapi > "$RUNNER_TEMP/openapi.json"
       - run: diff -u openapi.json "$RUNNER_TEMP/openapi.json"

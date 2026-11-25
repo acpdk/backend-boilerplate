@@ -235,7 +235,8 @@ pub(crate) async fn login_finish(
     )
     .execute(&mut *tx)
     .await?;
-    let token = session::create(&mut tx, service, user_id, 2, &session::client(&headers, ip)).await?;
+    let aal = if result.backup_eligible() { 2 } else { 3 };
+    let token = session::create(&mut tx, service, user_id, aal, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, "passkey").await?;
     tx.commit().await?;
     Ok(session_response(&token, service, json!({ "mfa_required": false })))

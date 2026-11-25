@@ -165,6 +165,7 @@ pub(crate) struct OrgDetail {
     name: String,
     personal: bool,
     require_mfa: bool,
+    require_device_bound_admins: bool,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     owner: bool,
@@ -175,7 +176,7 @@ pub(crate) struct OrgDetail {
 pub(crate) async fn get(State(state): State<AppState>, member: Member) -> Result<Json<OrgDetail>, AppError> {
     let mut tx = member.tx(&state.db).await?;
     let org = sqlx::query!(
-        r#"SELECT id, name, personal_owner IS NOT NULL AS "personal!", require_mfa, created_at
+        r#"SELECT id, name, personal_owner IS NOT NULL AS "personal!", require_mfa, require_device_bound_admins, created_at
            FROM tenancy.organizations WHERE id = $1"#,
         member.org_id
     )
@@ -187,6 +188,7 @@ pub(crate) async fn get(State(state): State<AppState>, member: Member) -> Result
         name: org.name,
         personal: org.personal,
         require_mfa: org.require_mfa,
+        require_device_bound_admins: org.require_device_bound_admins,
         created_at: org.created_at,
         owner: member.owner,
         permissions: member.registry().names(member.permissions),
@@ -198,6 +200,7 @@ pub(crate) async fn get(State(state): State<AppState>, member: Member) -> Result
 pub(crate) struct UpdateOrg {
     name: Option<String>,
     require_mfa: Option<bool>,
+    require_device_bound_admins: Option<bool>,
 }
 
 #[utoipa::path(patch, path = "/orgs/{org_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), request_body = UpdateOrg, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
@@ -210,10 +213,12 @@ pub(crate) async fn update(
     let name = input.name.as_deref().map(clean_name).transpose()?;
     let mut tx = member.tx(&state.db).await?;
     sqlx::query!(
-        "UPDATE tenancy.organizations SET name = coalesce($2, name), require_mfa = coalesce($3, require_mfa) WHERE id = $1",
+        "UPDATE tenancy.organizations SET name = coalesce($2, name), require_mfa = coalesce($3, require_mfa),
+           require_device_bound_admins = coalesce($4, require_device_bound_admins) WHERE id = $1",
         member.org_id,
         name,
-        input.require_mfa
+        input.require_mfa,
+        input.require_device_bound_admins
     )
     .execute(&mut *tx)
     .await?;

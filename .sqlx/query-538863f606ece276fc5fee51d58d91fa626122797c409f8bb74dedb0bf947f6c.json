@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, personal_owner IS NOT NULL AS \"personal!\", require_mfa, created_at\n           FROM tenancy.organizations WHERE id = $1",
+  "query": "SELECT id, name, personal_owner IS NOT NULL AS \"personal!\", require_mfa, require_device_bound_admins, created_at\n           FROM tenancy.organizations WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -44,6 +44,17 @@
       },
       {
         "ordinal": 4,
+        "name": "require_device_bound_admins",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tenancy.organizations",
+            "name": "require_device_bound_admins"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -64,8 +75,9 @@
       false,
       null,
       false,
+      false,
       false
     ]
   },
-  "hash": "148111dbd82d74ac588632c814ce1ff9b25e236b73fff5c349219d68bc425320"
+  "hash": "538863f606ece276fc5fee51d58d91fa626122797c409f8bb74dedb0bf947f6c"
 }

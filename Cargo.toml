@@ -70,6 +70,7 @@ print_stderr = "deny"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 too_many_lines = "allow"
+struct_excessive_bools = "allow"
 
 [profile.release]
 opt-level = 3

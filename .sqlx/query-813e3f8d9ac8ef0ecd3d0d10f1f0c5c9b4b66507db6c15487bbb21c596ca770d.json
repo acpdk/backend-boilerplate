@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenancy.organizations SET name = coalesce($2, name), require_mfa = coalesce($3, require_mfa),\n           require_device_bound_admins = coalesce($4, require_device_bound_admins) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "813e3f8d9ac8ef0ecd3d0d10f1f0c5c9b4b66507db6c15487bbb21c596ca770d"
+}

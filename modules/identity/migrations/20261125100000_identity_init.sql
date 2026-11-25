@@ -20,7 +20,7 @@ CREATE TABLE identity.sessions (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid NOT NULL REFERENCES identity.users ON DELETE CASCADE,
     token_hash bytea NOT NULL UNIQUE,
-    aal smallint NOT NULL CHECK (aal IN (1, 2)),
+    aal smallint NOT NULL CHECK (aal IN (1, 2, 3)),
     authenticated_at timestamptz NOT NULL DEFAULT now(),
     created_at timestamptz NOT NULL DEFAULT now(),
     last_seen_at timestamptz NOT NULL DEFAULT now(),

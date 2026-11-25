@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE identity.sessions SET aal = greatest(aal, 2), authenticated_at = now(), token_hash = $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6001ee873b60d3d3021378c118ffa793e9bbb25442dfd816fc30708d27bb4b23"
+}

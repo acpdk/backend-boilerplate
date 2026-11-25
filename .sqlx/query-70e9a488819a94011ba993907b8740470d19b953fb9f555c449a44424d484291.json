@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.builtin, r.permissions, o.require_mfa\n         FROM tenancy.memberships m\n         JOIN tenancy.roles r ON r.id = m.role_id\n         JOIN tenancy.organizations o ON o.id = m.org_id\n         WHERE m.org_id = $1 AND m.user_id = $2",
+  "query": "SELECT r.builtin, r.permissions, o.require_mfa, o.require_device_bound_admins\n         FROM tenancy.memberships m\n         JOIN tenancy.roles r ON r.id = m.role_id\n         JOIN tenancy.organizations o ON o.id = m.org_id\n         WHERE m.org_id = $1 AND m.user_id = $2",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "require_mfa"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "require_device_bound_admins",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tenancy.organizations",
+            "name": "require_device_bound_admins"
+          }
+        }
       }
     ],
     "parameters": {
@@ -46,8 +57,9 @@
     "nullable": [
       true,
       false,
+      false,
       false
     ]
   },
-  "hash": "3338cda2e75cac3341bc8e08d30bb4fe7fc613dad634fd8dc334d8db031b3724"
+  "hash": "70e9a488819a94011ba993907b8740470d19b953fb9f555c449a44424d484291"
 }

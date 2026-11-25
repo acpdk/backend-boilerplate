@@ -91,7 +91,9 @@ impl Member {
 struct Access {
     permissions: PermissionSet,
     owner: bool,
+    admin: bool,
     require_mfa: bool,
+    require_device_bound: bool,
 }
 
 #[derive(Debug)]
@@ -190,6 +192,9 @@ impl FromRequestParts<AppState> for Member {
         if access.require_mfa && session.aal < 2 {
             return Err(AppError::MfaRequired);
         }
+        if access.admin && access.require_device_bound && session.aal < 3 {
+            return Err(AppError::DeviceBoundRequired);
+        }
         Ok(Self {
             org_id,
             actor: Actor::User(session),
@@ -212,7 +217,7 @@ async fn access(
     }
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
     let row = sqlx::query!(
-        "SELECT r.builtin, r.permissions, o.require_mfa
+        "SELECT r.builtin, r.permissions, o.require_mfa, o.require_device_bound_admins
          FROM tenancy.memberships m
          JOIN tenancy.roles r ON r.id = m.role_id
          JOIN tenancy.organizations o ON o.id = m.org_id
@@ -226,7 +231,9 @@ async fn access(
     let access = row.map(|row| Access {
         permissions: role_permissions(registry, row.builtin.as_deref(), &row.permissions),
         owner: row.builtin.as_deref() == Some("owner"),
+        admin: matches!(row.builtin.as_deref(), Some("owner" | "admin")),
         require_mfa: row.require_mfa,
+        require_device_bound: row.require_device_bound_admins,
     });
     if let Some(access) = access {
         service.access.insert((org_id, user_id), access);

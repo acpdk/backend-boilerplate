@@ -23,6 +23,8 @@ pub enum AppError {
     StepUpRequired,
     #[error("challenge required")]
     ChallengeRequired,
+    #[error("device-bound passkey required")]
+    DeviceBoundRequired,
     #[error("not found")]
     NotFound,
     #[error("conflict: {0}")]
@@ -50,6 +52,9 @@ impl AppError {
             Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated", "Authentication required"),
             Self::MfaRequired => (StatusCode::UNAUTHORIZED, "mfa-required", "Second factor required"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Forbidden"),
+            Self::DeviceBoundRequired => {
+                (StatusCode::FORBIDDEN, "device-bound-required", "Device-bound passkey required")
+            }
             Self::ChallengeRequired => (StatusCode::FORBIDDEN, "challenge-required", "Challenge required"),
             Self::StepUpRequired => {
                 (StatusCode::FORBIDDEN, "step-up-required", "Recent authentication required")

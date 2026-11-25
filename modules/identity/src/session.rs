@@ -91,7 +91,7 @@ pub(crate) async fn elevate(
 ) -> Result<String, AppError> {
     let token = token::random_token();
     sqlx::query!(
-        "UPDATE identity.sessions SET aal = 2, authenticated_at = now(), token_hash = $2 WHERE id = $1",
+        "UPDATE identity.sessions SET aal = greatest(aal, 2), authenticated_at = now(), token_hash = $2 WHERE id = $1",
         session.session_id,
         token::hash_token(&token)
     )

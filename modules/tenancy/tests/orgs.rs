@@ -315,3 +315,33 @@ async fn organizations_can_require_mfa(db: PgPool) {
     assert_eq!(blocked.status, StatusCode::UNAUTHORIZED);
     assert_eq!(blocked.body["type"], "/problems/mfa-required");
 }
+
+#[sqlx::test(migrations = false)]
+async fn organizations_can_require_device_bound_passkeys_for_admins(db: PgPool) {
+    let app = app(db.clone()).await;
+    let ada = register(&app, "ada@example.com").await;
+    let org = create_org(&app, &ada, "Acme").await;
+    let bob = join(&app, &ada, &org, "bob@example.com", "member").await;
+    let update = call(
+        &app,
+        Method::PATCH,
+        &format!("/orgs/{org}"),
+        Some(json!({ "require_device_bound_admins": true })),
+        &ada,
+    )
+    .await;
+    assert_eq!(update.status, StatusCode::NO_CONTENT);
+
+    let blocked = call(&app, Method::GET, &format!("/orgs/{org}"), None, &ada).await;
+    assert_eq!(blocked.status, StatusCode::FORBIDDEN);
+    assert_eq!(blocked.body["type"], "/problems/device-bound-required");
+    assert_eq!(
+        call(&app, Method::GET, &format!("/orgs/{org}/members"), None, &bob).await.status,
+        StatusCode::OK
+    );
+
+    sqlx::query("UPDATE identity.sessions SET aal = 3").execute(&db).await.unwrap();
+    let allowed = call(&app, Method::GET, &format!("/orgs/{org}"), None, &ada).await;
+    assert_eq!(allowed.status, StatusCode::OK);
+    assert_eq!(allowed.body["require_device_bound_admins"], true);
+}

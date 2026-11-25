@@ -2899,6 +2899,7 @@
           "name",
           "personal",
           "require_mfa",
+          "require_device_bound_admins",
           "created_at",
           "owner",
           "permissions"
@@ -2925,6 +2926,9 @@
             }
           },
           "personal": {
+            "type": "boolean"
+          },
+          "require_device_bound_admins": {
             "type": "boolean"
           },
           "require_mfa": {
@@ -3278,6 +3282,12 @@
           "name": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "require_device_bound_admins": {
+            "type": [
+              "boolean",
               "null"
             ]
           },

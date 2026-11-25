@@ -1,0 +1,49 @@
+# Deployment
+
+## Accounts and services
+
+| Service | Setup |
+|---|---|
+| VPS | EU provider (Hetzner, OVHcloud or Scaleway), Debian 13, 2+ vCPU, 4+ GB RAM, disk encryption if offered |
+| Cloudflare | Zone for your domain, a locally managed tunnel, Access applications for `admin.` and `ssh.`, an Access service token for the frontend Worker |
+| Cloudflare R2 | Bucket with EU jurisdiction, API token limited to that bucket |
+| Resend | Verified sending domain, API key, webhook to `/api/v1/webhooks/resend` (bounced, complained, suppressed) |
+| Paddle | Sandbox first, then live. API key with subscription, customer and portal permissions; notification destination to `/api/v1/webhooks/paddle` for `subscription.*` |
+| Google (optional) | OAuth client with redirect URI `https://app.example.com/auth/callback/google` |
+| Turnstile (optional) | Widget for the frontend and the secret for `IDENTITY_TURNSTILE_SECRET_FILE` |
+
+## First deploy
+
+```sh
+sudo deploy/host/bootstrap.sh
+cloudflared tunnel create backend
+deploy/secrets.sh
+cp ~/.cloudflared/<tunnel-id>.json deploy/secrets/cloudflared_credentials.json
+cp deploy/.env.example deploy/.env
+docker compose -f deploy/compose.yaml --env-file deploy/.env build postgres
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --wait
+```
+
+Before `up`:
+
+- Put the provider keys in `deploy/secrets/` (`resend_api_key`, `resend_webhook_secret`, `paddle_api_key`, `paddle_webhook_secret`, `r2_access_key_id`, `r2_secret_access_key`).
+- Edit `deploy/cloudflared/config.yaml` and `deploy/plans.toml`.
+- Size `deploy/postgres/postgresql.conf` to the VPS memory.
+- Copy `master_key`, `blind_index_key` and `backup_encryption_key` to offline storage.
+
+## Releases
+
+1. CI builds and tests the image. Push it to your registry and note the digest.
+2. Set `APP_IMAGE=registry/backend@sha256:...` in `deploy/.env`.
+3. Run `docker compose ... up -d --wait`. The `migrate` service applies migrations before `app` starts.
+4. Roll back by setting the previous digest. Expand/contract migrations keep it compatible.
+
+## Scheduled checks
+
+Add to the host crontab:
+
+```cron
+17 3 1 * * cd /opt/backend && docker compose -f deploy/compose.yaml --env-file deploy/.env run --rm --no-deps -e RESTORE_CHECK_SQL="SELECT count(*) FROM identity.users" backup restore-check.sh >> /var/log/restore-check.log 2>&1
+```
+
+Watch `/metrics` on the internal network: `http_request_duration_seconds`, `jobs_total{outcome="error"}` and `audit_events_total`.

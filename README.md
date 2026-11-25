@@ -14,7 +14,10 @@ Rust foundation for subscription SaaS backends: modular monolith on Axum and Pos
 | `modules/privacy` | Consents with GPC, data exports, account erasure |
 | `modules/audit` | Security log for users, audit log for organizations |
 | `app/` | Product code. Upstream never touches it |
-| `server/` | Binary: `serve`, `migrate` and `ropa` |
+| `modules/_template` | Complete example module (`notes`) to copy for new features |
+| `server/` | Binary: `serve`, `migrate`, `ropa` and `openapi` |
+| `docs/` | Guides: modules, upgrading, deployment, incident response, legal outlines |
+| `openapi.json` | Generated API contract (`cargo run -p server -- openapi`) |
 | `deploy/` | Compose stack, PostgreSQL, cloudflared, host hardening |
 
 ## Development
@@ -45,10 +48,11 @@ After changing a query, run `cargo sqlx prepare --workspace` and commit `.sqlx/`
 
 ## API overview
 
-All routes live under `/api/v1`. Browsers authenticate with the `__Host-session` cookie; machine clients send `Authorization: Bearer sk_...` on organization routes.
+All routes live under `/api/v1`, and the full contract is served at `/api/v1/openapi.json`. Generate a typed client with `npx openapi-typescript@7.13.0 openapi.json -o api.d.ts`. Browsers authenticate with the `__Host-session` cookie; machine clients send `Authorization: Bearer sk_...` on organization routes.
 
 | Area | Routes |
 |---|---|
+| Sign-in options | `POST /auth/magic-link`, `/auth/magic-link/verify`, `GET /auth/providers`, `POST /auth/oidc/{provider}/{start,link,finish}`, `GET /auth/oidc`, `DELETE /auth/oidc/{provider}` |
 | Account | `POST /auth/signup`, `/auth/verify-email`, `/auth/login`, `/auth/logout`, `/auth/reauthenticate`, `GET/PATCH /me` |
 | Passwords | `POST /auth/password`, `/auth/password/forgot`, `/auth/password/reset` |
 | Devices | `GET/DELETE /auth/sessions`, `DELETE /auth/sessions/{id}` |
@@ -65,7 +69,15 @@ All routes live under `/api/v1`. Browsers authenticate with the `__Host-session`
 
 Email links point to `{APP_PUBLIC_ORIGIN}/verify-email`, `/reset-password` and `/accept-invitation`, with the token in the URL fragment (`#token=...`) so it never reaches server logs or `Referer` headers.
 
-Errors follow RFC 9457. Besides the usual statuses, clients handle `/problems/mfa-required` (ask for a second factor) and `/problems/step-up-required` (ask the user to re-enter a credential).
+Errors follow RFC 9457. Besides the usual statuses, clients handle these problem types:
+
+| Problem | Client action |
+|---|---|
+| `/problems/mfa-required` | Ask for a second factor |
+| `/problems/step-up-required` | Ask the user to re-enter a credential |
+| `/problems/challenge-required` | Show Turnstile and retry with `x-turnstile-token` |
+| `/problems/device-bound-required` | Ask an admin to sign in with a hardware-bound passkey |
+| `/problems/upgrade-required` | Offer a plan upgrade |
 
 ## Sending email
 
@@ -120,6 +132,8 @@ let index = vault.blind_index(&normalized_email);
 A module that stores personal data implements `kernel::privacy::PersonalData` and returns it from `Module::personal_data`. Its `export` and `erase` then run automatically for data exports, account erasure and `server ropa`. Record security-relevant actions with `kernel::audit::record`.
 
 ## Adding a module
+
+See [docs/modules.md](docs/modules.md) and copy `modules/_template`. In short:
 
 ```rust
 use std::time::Duration;
