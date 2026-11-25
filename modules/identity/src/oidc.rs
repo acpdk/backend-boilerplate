@@ -506,17 +506,18 @@ mod tests {
 
         let squatter = Uuid::now_v7();
         let sealed = profile::seal(state, squatter, "eve@example.com", "").await.unwrap();
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO identity.users (id, email_index, email_sealed, name_sealed) VALUES ($1, $2, $3, $4)",
-            squatter,
-            sealed.index,
-            sealed.email,
-            sealed.name
         )
+        .bind(squatter)
+        .bind(sealed.index)
+        .bind(sealed.email)
+        .bind(sealed.name)
         .execute(&state.db)
         .await
         .unwrap();
-        sqlx::query!("INSERT INTO identity.passwords (user_id, hash) VALUES ($1, 'x')", squatter)
+        sqlx::query("INSERT INTO identity.passwords (user_id, hash) VALUES ($1, 'x')")
+            .bind(squatter)
             .execute(&state.db)
             .await
             .unwrap();
@@ -525,7 +526,8 @@ mod tests {
             squatter
         );
         let password =
-            sqlx::query_scalar!("SELECT hash FROM identity.passwords WHERE user_id = $1", squatter)
+            sqlx::query_scalar::<_, String>("SELECT hash FROM identity.passwords WHERE user_id = $1")
+                .bind(squatter)
                 .fetch_optional(&state.db)
                 .await
                 .unwrap();
