@@ -73,7 +73,8 @@ async fn overview(app: &TestApp, org: &str, session: &str) -> TestResponse {
     app.request(Method::GET, &format!("/api/v1/orgs/{org}/billing"), None, Some(session)).await
 }
 
-fn subscription_event(event_id: &str, org: &str, status: &str, occurred_at: &str) -> Value {
+fn subscription_event(app: &TestApp, event_id: &str, org: &str, status: &str, occurred_at: &str) -> Value {
+    let token = Uuid::parse_str(org).ok().map(|id| billing::checkout_token(&app.state, id).unwrap());
     json!({
         "event_id": event_id,
         "event_type": "subscription.updated",
@@ -81,7 +82,7 @@ fn subscription_event(event_id: &str, org: &str, status: &str, occurred_at: &str
         "notification_id": "ntf_1",
         "data": {
             "id": "sub_01", "status": status, "customer_id": "ctm_01",
-            "custom_data": { "org_id": org },
+            "custom_data": { "org_id": org, "checkout_token": token },
             "items": [{ "status": "active", "quantity": 1, "price": { "id": "pri_pro", "product_id": "pro_1" } }],
             "current_billing_period": { "starts_at": "2026-11-01T00:00:00Z", "ends_at": "2026-12-01T00:00:00Z" },
             "scheduled_change": null,
@@ -125,7 +126,7 @@ async fn subscriptions_drive_entitlements(db: PgPool) {
     assert_eq!(free.body["checkout"]["custom_data"]["org_id"], org);
     assert!(free.body["checkout"]["customer_id"].is_null());
 
-    let active = subscription_event("evt_1", &org, "active", "2026-11-25T10:00:00Z");
+    let active = subscription_event(&app, "evt_1", &org, "active", "2026-11-25T10:00:00Z");
     assert_eq!(deliver(&app, &active, SECRET, now()).await, StatusCode::OK);
     let pro = overview(&app, &org, &session).await;
     assert_eq!(pro.body["entitlements"]["plans"], json!(["pro"]));
@@ -137,11 +138,11 @@ async fn subscriptions_drive_entitlements(db: PgPool) {
     assert!(entitlements.require("exports").is_ok());
     assert!(entitlements.require("sso").is_err());
 
-    let stale = subscription_event("evt_0", &org, "canceled", "2026-11-25T09:00:00Z");
+    let stale = subscription_event(&app, "evt_0", &org, "canceled", "2026-11-25T09:00:00Z");
     deliver(&app, &stale, SECRET, now()).await;
     assert_eq!(overview(&app, &org, &session).await.body["subscriptions"][0]["status"], "active");
 
-    let canceled = subscription_event("evt_2", &org, "canceled", "2026-11-25T11:00:00Z");
+    let canceled = subscription_event(&app, "evt_2", &org, "canceled", "2026-11-25T11:00:00Z");
     deliver(&app, &canceled, SECRET, now()).await;
     assert_eq!(overview(&app, &org, &session).await.body["entitlements"]["plans"], json!(["free"]));
 }
@@ -151,7 +152,7 @@ async fn webhooks_are_authenticated_and_idempotent(db: PgPool) {
     let app = app(db.clone()).await;
     let session = register(&app, "ada@example.com").await;
     let org = org(&app, &session).await;
-    let event = subscription_event("evt_1", &org, "active", "2026-11-25T10:00:00Z");
+    let event = subscription_event(&app, "evt_1", &org, "active", "2026-11-25T10:00:00Z");
 
     assert_eq!(deliver(&app, &event, "pdl_ntfset_wrong", now()).await, StatusCode::UNAUTHORIZED);
     assert_eq!(deliver(&app, &event, SECRET, now() - 120).await, StatusCode::UNAUTHORIZED);
@@ -173,9 +174,15 @@ async fn subscriptions_cannot_move_between_organizations(db: PgPool) {
     let bob = register(&app, "bob@example.com").await;
     let acme = org(&app, &ada).await;
     let globex = org(&app, &bob).await;
-    deliver(&app, &subscription_event("evt_1", &acme, "active", "2026-11-25T10:00:00Z"), SECRET, now()).await;
-    deliver(&app, &subscription_event("evt_2", &globex, "active", "2026-11-25T11:00:00Z"), SECRET, now())
+    deliver(&app, &subscription_event(&app, "evt_1", &acme, "active", "2026-11-25T10:00:00Z"), SECRET, now())
         .await;
+    deliver(
+        &app,
+        &subscription_event(&app, "evt_2", &globex, "active", "2026-11-25T11:00:00Z"),
+        SECRET,
+        now(),
+    )
+    .await;
     assert_eq!(overview(&app, &acme, &ada).await.body["entitlements"]["plans"], json!(["pro"]));
     assert_eq!(overview(&app, &globex, &bob).await.body["entitlements"]["plans"], json!(["free"]));
 }
@@ -183,9 +190,18 @@ async fn subscriptions_cannot_move_between_organizations(db: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn events_without_organization_are_ignored(db: PgPool) {
     let app = app(db.clone()).await;
-    let mut event = subscription_event("evt_1", "not-a-uuid", "active", "2026-11-25T10:00:00Z");
+    let mut event = subscription_event(&app, "evt_1", "not-a-uuid", "active", "2026-11-25T10:00:00Z");
     event["data"]["custom_data"] = Value::Null;
     assert_eq!(deliver(&app, &event, SECRET, now()).await, StatusCode::OK);
+    let session = register(&app, "ada@example.com").await;
+    let org = org(&app, &session).await;
+    let mut forged = subscription_event(&app, "evt_2", &org, "active", "2026-11-25T10:00:00Z");
+    forged["data"]["custom_data"]["checkout_token"] = json!("00");
+    assert_eq!(deliver(&app, &forged, SECRET, now()).await, StatusCode::OK);
+    let removed = Uuid::now_v7().to_string();
+    let orphan = subscription_event(&app, "evt_3", &removed, "active", "2026-11-25T10:00:00Z");
+    assert_eq!(deliver(&app, &orphan, SECRET, now()).await, StatusCode::OK);
+    app.run_jobs().await;
     let rows: i64 =
         sqlx::query_scalar("SELECT count(*) FROM billing.subscriptions").fetch_one(&db).await.unwrap();
     assert_eq!(rows, 0);
@@ -221,7 +237,8 @@ async fn deleting_an_organization_removes_its_billing(db: PgPool) {
     let app = app(db.clone()).await;
     let ada = register(&app, "ada@example.com").await;
     let acme = org(&app, &ada).await;
-    deliver(&app, &subscription_event("evt_1", &acme, "active", "2026-11-25T10:00:00Z"), SECRET, now()).await;
+    deliver(&app, &subscription_event(&app, "evt_1", &acme, "active", "2026-11-25T10:00:00Z"), SECRET, now())
+        .await;
     let deleted = app.request(Method::DELETE, &format!("/api/v1/orgs/{acme}"), None, Some(&ada)).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     app.run_jobs().await;

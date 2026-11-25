@@ -10,7 +10,7 @@ use tenancy::Member;
 use time::OffsetDateTime;
 
 use crate::{
-    BILLING_MANAGE, BILLING_READ, entitlements,
+    BILLING_MANAGE, BILLING_READ, checkout_token, entitlements,
     paddle::{Envelope, verify},
     plans::Entitlements,
     service,
@@ -64,10 +64,15 @@ pub(crate) async fn overview(
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
+    let token =
+        member.require(BILLING_MANAGE).is_ok().then(|| checkout_token(&state, member.org_id)).transpose()?;
     Ok(Json(Overview {
         entitlements: entitlements(&state, member.org_id).await?,
         subscriptions,
-        checkout: json!({ "custom_data": { "org_id": member.org_id }, "customer_id": customer }),
+        checkout: json!({
+            "custom_data": { "org_id": member.org_id, "checkout_token": token },
+            "customer_id": customer,
+        }),
     }))
 }
 

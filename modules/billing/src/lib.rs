@@ -80,6 +80,10 @@ pub(crate) fn service(state: &AppState) -> Result<&Arc<Service>, AppError> {
     state.service::<Arc<Service>>()
 }
 
+pub fn checkout_token(state: &AppState, org_id: Uuid) -> Result<String, AppError> {
+    Ok(hex::encode(state.vault()?.blind_index(&format!("checkout:{org_id}"))))
+}
+
 pub async fn entitlements(state: &AppState, org_id: Uuid) -> Result<Entitlements, AppError> {
     let service = service(state)?;
     if let Some(cached) = service.cache.get(&org_id) {

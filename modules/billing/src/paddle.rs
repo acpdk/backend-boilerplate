@@ -92,6 +92,10 @@ impl Subscription {
         self.custom_data.as_ref()?.get("org_id")?.as_str().and_then(|id| Uuid::try_parse(id).ok())
     }
 
+    pub fn checkout_token(&self) -> Option<&str> {
+        self.custom_data.as_ref()?.get("checkout_token")?.as_str()
+    }
+
     pub fn price_ids(&self) -> Vec<String> {
         self.items.iter().filter(|item| item.status != "inactive").map(|item| item.price.id.clone()).collect()
     }

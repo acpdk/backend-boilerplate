@@ -2,7 +2,7 @@ use axum::http::Method;
 use kernel::{
     AppError, AppState, Event,
     audit::{self, Entry},
-    db,
+    db, token,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    checkout_token,
     paddle::{Envelope, Subscription},
     service,
 };
@@ -38,7 +39,22 @@ pub(crate) async fn apply(
         tracing::warn!(subscription = %subscription.id, "subscription without org_id custom data ignored");
         return Ok(false);
     };
+    let expected = token::hash_token(&checkout_token(state, org_id)?);
+    if subscription.checkout_token().map(token::hash_token) != Some(expected) {
+        tracing::warn!(subscription = %subscription.id, "subscription with an invalid checkout token ignored");
+        return Ok(false);
+    }
     let mut tx = db::tenant_tx(&state.db, org_id).await?;
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM tenancy.organizations WHERE id = $1) AS "exists!""#,
+        org_id
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if !exists {
+        tracing::warn!(subscription = %subscription.id, "subscription for a deleted organization ignored");
+        return Ok(false);
+    }
     sqlx::query!(
         "INSERT INTO billing.customers (org_id, paddle_customer_id) VALUES ($1, $2)
          ON CONFLICT (org_id) DO UPDATE SET paddle_customer_id = excluded.paddle_customer_id",
@@ -131,12 +147,21 @@ pub(crate) async fn org_deleted(state: AppState, event: OrgDeleted) -> Result<()
     )
     .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     if let Some(paddle) = &service.paddle {
         for id in &active {
             let body = json!({ "effective_from": "immediately" });
-            paddle.call(Method::POST, &format!("/subscriptions/{id}/cancel"), Some(&body)).await?;
+            if let Err(error) =
+                paddle.call(Method::POST, &format!("/subscriptions/{id}/cancel"), Some(&body)).await
+            {
+                let current = paddle.call(Method::GET, &format!("/subscriptions/{id}"), None).await?;
+                if current["data"]["status"] != "canceled" {
+                    return Err(error);
+                }
+            }
         }
     }
+    let mut tx = db::tenant_tx(&state.db, event.org_id).await?;
     sqlx::query!("DELETE FROM billing.subscriptions WHERE org_id = $1", event.org_id)
         .execute(&mut *tx)
         .await?;
