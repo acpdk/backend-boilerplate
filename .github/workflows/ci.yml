@@ -113,6 +113,7 @@ jobs:
         env:
           SERVER_LOG: ${{ runner.temp }}/server.log
           P99_BUDGET_MS: "20"
+          LOAD_CONNECTIONS: "16"
 
   image:
     runs-on: ubuntu-24.04
