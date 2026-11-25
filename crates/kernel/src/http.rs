@@ -35,6 +35,10 @@ impl<T: serde::Serialize> IntoResponse for Json<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, FromRequestParts)]
+#[from_request(via(axum::extract::Query), rejection(AppError))]
+pub struct Query<T>(pub T);
+
 #[derive(Debug, Clone, Copy)]
 pub struct ClientIp(pub IpAddr);
 

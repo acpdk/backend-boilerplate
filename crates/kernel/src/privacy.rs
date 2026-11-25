@@ -45,3 +45,26 @@ impl std::fmt::Debug for PersonalDataRegistry {
         formatter.debug_list().entries(self.0.iter().map(|handler| handler.declaration().module)).finish()
     }
 }
+
+#[must_use]
+pub fn ropa(modules: &[Box<dyn crate::Module>]) -> String {
+    let header = "# Record of Processing Activities\n\n| Module | Categories | Purpose | Legal basis | Retention | Processors |\n|---|---|---|---|---|---|\n";
+    let rows = modules.iter().filter_map(|module| module.personal_data()).map(|data| {
+        let declaration = data.declaration();
+        let processors = if declaration.processors.is_empty() {
+            "None".to_owned()
+        } else {
+            declaration.processors.join("; ")
+        };
+        format!(
+            "| {} | {} | {} | {} | {} | {} |\n",
+            declaration.module,
+            declaration.categories.join("; "),
+            declaration.purpose,
+            declaration.legal_basis,
+            declaration.retention,
+            processors
+        )
+    });
+    std::iter::once(header.to_owned()).chain(rows).collect()
+}

@@ -525,7 +525,7 @@ Secrets are files in `deploy/secrets/` (directory `0700`, root-owned), generated
 | Lawful basis, consent records | GDPR Art. 6–7 | `privacy.consents` |
 | Access and portability | GDPR Art. 15, 20; CCPA; LGPD Art. 18 | `PersonalData::export` |
 | Erasure | GDPR Art. 17; CCPA | Module `erase` + crypto-shredding |
-| Records of processing | GDPR Art. 30 | `server ropa` |
+| Records of processing | GDPR Art. 30 | `server ropa` (generated from module declarations) |
 | Privacy by design and default | GDPR Art. 25 | Encryption, minimization, retention jobs |
 | Security of processing | GDPR Art. 32 | §7 |
 | Breach notification within 72 h | GDPR Art. 33–34; NIS2 | Audit log, alerts, runbook |
@@ -629,6 +629,29 @@ Status: done locally (93 tests); the sandbox checkout needs a Paddle sandbox acc
 - `vault-db`, WAL-G backups to R2 (EU jurisdiction), restore drill, `server ropa`
 
 Exit: erasure test proves data unreadable after DEK deletion; export contains every declared category.
+
+Status: done (107 tests). The backup and restore drill was run end to end locally with WAL-G file storage. R2 needs real credentials. Implementation notes:
+- `kernel::Vault`: one AES-256-GCM data key per user or organization, wrapped by `APP_MASTER_KEY` and stored in the separate `vault` database (`_vault_migrations`). Ciphertexts are bound to `context:subject`, and lookups use an HMAC blind index keyed by `APP_BLIND_INDEX_KEY`. `shred` deletes the key. In development and tests the vault lives in the main database.
+- Encrypted at rest:
+  - user email and name, and TOTP secrets, with the user's key;
+  - invitation emails, with the organization's key;
+  - export files, with the subject's key.
+  Mail suppressions and email lookups use the blind index. Delivered job payloads are cleared.
+- `kernel.audit_log` is append-only for the app role. Rows can only be removed through the `kernel.prune_audit_log` security-definer function (365 days by default). RLS shows users their own events and organizations theirs.
+- Security alerts: sign-ins from a network prefix never seen before for that account, plus the existing password, MFA and passkey notices.
+- Every module declares a `PersonalData` handler (`declaration`, `export`, `erase`, `check_erasure`). `server ropa` prints the record of processing from those declarations.
+- Privacy module:
+  - Consents per purpose (`PRIVACY_PURPOSES`), with Global Privacy Control withdrawing `PRIVACY_GPC_PURPOSES`.
+  - User and organization exports, kept encrypted for 7 days.
+  - Erasure after a 14 day grace period, cancellable. It runs the handlers in reverse module order, then shreds the key.
+  - Erasure is refused while the user is the only owner of a shared organization.
+- Audit module: `/me/security-log` and `/orgs/{org_id}/audit-log` (`audit.view`).
+- Backups:
+  - Postgres keeps `network_mode: none` and copies WAL to a shared volume.
+  - The `backup` and `vault-backup` sidecars push it with WAL-G, encrypted with libsodium, and take a daily base backup.
+  - Retention is 30 and 7 base backups. `restore-check.sh` restores the latest backup into a scratch directory and runs a query.
+- WAL-G v3.0.10 is pinned by checksum. Bump it only to releases older than two weeks.
+- Key custody: losing `master_key` makes every encrypted field unreadable, and losing `backup_encryption_key` makes every backup unreadable. Keep both offline.
 
 ### Phase 6 — Hardening and developer experience
 - OAuth providers, magic links, DBSC, Turnstile

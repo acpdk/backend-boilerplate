@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy.requests SET status = 'cancelled', completed_at = now()\n         WHERE user_id = $1 AND kind = 'erasure' AND status = 'scheduled'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5be791a4afae133fcbc4fffa50827de9feef85fd1f8660b8ef4089d1ae491753"
+}

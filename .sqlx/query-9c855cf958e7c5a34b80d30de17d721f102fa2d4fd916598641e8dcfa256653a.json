@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM privacy.requests WHERE kind = 'export' AND status = 'pending'\n             AND user_id IS NOT DISTINCT FROM $1 AND org_id IS NOT DISTINCT FROM $2) AS \"pending!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pending!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9c855cf958e7c5a34b80d30de17d721f102fa2d4fd916598641e8dcfa256653a"
+}

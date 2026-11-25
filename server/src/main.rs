@@ -1,9 +1,13 @@
 use std::process::ExitCode;
 
+use std::io::Write;
+
+use audit::Audit;
 use billing::Billing;
 use identity::Identity;
 use kernel::{Config, Env, Kernel, Module, StartupError, telemetry};
 use mail::Mail;
+use privacy::Privacy;
 use tenancy::Tenancy;
 
 #[global_allocator]
@@ -21,6 +25,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), StartupError> {
+    if std::env::args().nth(1).as_deref() == Some("ropa") {
+        std::io::stdout().write_all(kernel::privacy::ropa(&modules()).as_bytes())?;
+        return Ok(());
+    }
     let env = Env::process();
     let config = Config::from_env(&env);
     telemetry::init_tracing(config.as_ref().map_or(true, |config| config.log_json));
@@ -34,8 +42,15 @@ async fn run() -> Result<(), StartupError> {
 }
 
 fn modules() -> Vec<Box<dyn Module>> {
-    let mut modules: Vec<Box<dyn Module>> =
-        vec![Box::new(Kernel), Box::new(Mail), Box::new(Identity), Box::new(Tenancy), Box::new(Billing)];
+    let mut modules: Vec<Box<dyn Module>> = vec![
+        Box::new(Kernel),
+        Box::new(Mail),
+        Box::new(Identity),
+        Box::new(Tenancy),
+        Box::new(Billing),
+        Box::new(Privacy),
+        Box::new(Audit),
+    ];
     modules.extend(app::modules());
     modules
 }

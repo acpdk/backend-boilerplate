@@ -34,7 +34,10 @@ pub fn assemble(
     mut services: Services,
 ) -> Result<AppState, StartupError> {
     services.insert(Arc::new(Permissions::new(modules.iter().flat_map(|module| module.permissions()))?));
-    services.insert(Arc::new(Vault::new(vault_db, &config.master_key, config.blind_index_key)?));
+    let master_key = config.master_key.ok_or(crate::ConfigError::Missing("APP_MASTER_KEY_FILE"))?;
+    let blind_index_key =
+        config.blind_index_key.ok_or(crate::ConfigError::Missing("APP_BLIND_INDEX_KEY_FILE"))?;
+    services.insert(Arc::new(Vault::new(vault_db, &master_key, blind_index_key)?));
     services.insert(PersonalDataRegistry(Arc::new(
         modules.iter().filter_map(|module| module.personal_data()).collect(),
     )));

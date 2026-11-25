@@ -106,6 +106,28 @@ impl Jobs {
         Ok(())
     }
 
+    pub async fn enqueue_at<T: Serialize>(
+        &self,
+        conn: &mut PgConnection,
+        name: &'static str,
+        payload: &T,
+        delay: Duration,
+    ) -> Result<(), AppError> {
+        if !self.0.specs.contains_key(name) {
+            return Err(AppError::internal(format!("unknown job {name}")));
+        }
+        let payload = serde_json::to_value(payload)?;
+        sqlx::query!(
+            "INSERT INTO kernel.jobs (name, payload, run_at) VALUES ($1, $2, now() + make_interval(secs => $3))",
+            name,
+            payload,
+            delay.as_secs_f64()
+        )
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     pub async fn publish<E: Event>(&self, conn: &mut PgConnection, event: &E) -> Result<(), AppError> {
         let Some(subscribers) = self.0.subscribers.get(E::NAME) else {
             return Ok(());

@@ -16,6 +16,8 @@ identity = { path = "modules/identity" }
 tenancy = { path = "modules/tenancy" }
 mail = { path = "modules/mail" }
 billing = { path = "modules/billing" }
+privacy = { path = "modules/privacy" }
+audit = { path = "modules/audit" }
 axum = { version = "0.8.9", features = ["macros", "http2"] }
 http = "1.5.0"
 aes-gcm = "0.11.1"

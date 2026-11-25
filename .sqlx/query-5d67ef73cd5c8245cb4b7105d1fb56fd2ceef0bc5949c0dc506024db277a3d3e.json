@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT privacy.expire_exports()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "expire_exports",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5d67ef73cd5c8245cb4b7105d1fb56fd2ceef0bc5949c0dc506024db277a3d3e"
+}

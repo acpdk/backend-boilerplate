@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM privacy.requests WHERE user_id = $1 AND kind = 'export'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4366640dbc7f9fdb86b970e2187a86c400c02602bc410bc07e272f8972ccddad"
+}

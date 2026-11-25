@@ -36,8 +36,8 @@ pub struct Config {
     pub database_max_connections: u32,
     pub vault_database_url: Option<String>,
     pub vault_database_password: Option<Secret>,
-    pub master_key: [u8; 32],
-    pub blind_index_key: [u8; 32],
+    pub master_key: Option<[u8; 32]>,
+    pub blind_index_key: Option<[u8; 32]>,
     pub audit_retention_days: u32,
     pub request_timeout: Duration,
     pub body_limit: usize,
@@ -95,9 +95,8 @@ impl Config {
     }
 }
 
-fn key(source: &Env, name: &'static str) -> Result<[u8; 32], ConfigError> {
-    let secret = source.secret(name)?.ok_or(ConfigError::Missing(name))?;
-    crate::vault::parse_key(name, &secret)
+fn key(source: &Env, name: &'static str) -> Result<Option<[u8; 32]>, ConfigError> {
+    source.secret(name)?.map(|secret| crate::vault::parse_key(name, &secret)).transpose()
 }
 
 fn vault_url(source: &Env, production: bool) -> Result<Option<String>, ConfigError> {
@@ -292,7 +291,7 @@ mod tests {
             .collect();
         let config = Config::from_env(&Env::new(move |key| map.get(key).cloned())).unwrap();
         assert_eq!(config.database_password.unwrap().expose(), "s3cret");
-        assert_eq!(config.master_key[31], 1);
+        assert_eq!(config.master_key.unwrap()[31], 1);
         fs::remove_file(path).unwrap();
         fs::remove_file(key_path).unwrap();
     }

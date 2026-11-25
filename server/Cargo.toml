@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 app.workspace = true
+audit.workspace = true
+privacy.workspace = true
 billing.workspace = true
 identity.workspace = true
 mail.workspace = true

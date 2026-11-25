@@ -15,6 +15,10 @@ x-app-env: &app-env
   APP_PRODUCT_NAME: ${APP_PRODUCT_NAME:?}
   APP_DATABASE_URL: postgres://app@localhost/app?host=/var/run/postgresql
   APP_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+  APP_VAULT_DATABASE_URL: postgres://app@localhost/vault?host=/var/run/vault
+  APP_VAULT_DATABASE_PASSWORD_FILE: /run/secrets/vault_app_password
+  APP_MASTER_KEY_FILE: /run/secrets/master_key
+  APP_BLIND_INDEX_KEY_FILE: /run/secrets/blind_index_key
   IDENTITY_PASSWORD_PEPPER_FILE: /run/secrets/password_pepper
   MAIL_FROM: ${MAIL_FROM:?}
   RESEND_API_KEY_FILE: /run/secrets/resend_api_key
@@ -24,33 +28,107 @@ x-app-env: &app-env
   PADDLE_API_KEY_FILE: /run/secrets/paddle_api_key
   PADDLE_WEBHOOK_SECRET_FILE: /run/secrets/paddle_webhook_secret
 
+x-postgres: &postgres
+  build: ./postgres
+  image: backend-postgres:local
+  restart: unless-stopped
+  network_mode: none
+  security_opt: [no-new-privileges:true]
+  healthcheck:
+    test: [CMD-SHELL, 'pg_isready -h /var/run/postgresql -d "$$POSTGRES_DB"']
+    interval: 5s
+    retries: 12
+
+x-backup: &backup
+  <<: *hardened
+  image: backend-postgres:local
+  user: postgres
+  command: [backup.sh]
+  tmpfs: [/tmp]
+  networks: [backup]
+
 services:
   postgres:
-    image: postgres:18-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
-    restart: unless-stopped
-    network_mode: none
-    security_opt: [no-new-privileges:true]
+    <<: *postgres
     shm_size: 1g
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, hba_file=/etc/postgresql/pg_hba.conf]
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_superuser_password
+      MIGRATOR_PASSWORD_FILE: /run/secrets/db_migrator_password
+      APP_PASSWORD_FILE: /run/secrets/db_app_password
+    volumes:
+      - pg-data:/var/lib/postgresql
+      - pg-socket:/var/run/postgresql
+      - pg-wal:/wal
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    secrets: [db_superuser_password, db_migrator_password, db_app_password]
+
+  vault-db:
+    <<: *postgres
     command:
       - postgres
       - -c
       - config_file=/etc/postgresql/postgresql.conf
       - -c
       - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - max_connections=40
     environment:
-      POSTGRES_DB: app
-      POSTGRES_PASSWORD_FILE: /run/secrets/db_superuser_password
+      POSTGRES_DB: vault
+      POSTGRES_PASSWORD_FILE: /run/secrets/vault_superuser_password
+      MIGRATOR_PASSWORD_FILE: /run/secrets/vault_migrator_password
+      APP_PASSWORD_FILE: /run/secrets/vault_app_password
     volumes:
-      - pg-data:/var/lib/postgresql
-      - pg-socket:/var/run/postgresql
+      - vault-data:/var/lib/postgresql
+      - vault-socket:/var/run/postgresql
+      - vault-wal:/wal
       - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
       - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
-    secrets: [db_superuser_password, db_migrator_password, db_app_password]
-    healthcheck:
-      test: [CMD, pg_isready, -h, /var/run/postgresql, -d, app]
-      interval: 5s
-      retries: 12
+    secrets: [vault_superuser_password, vault_migrator_password, vault_app_password]
+
+  backup:
+    <<: *backup
+    environment:
+      BACKUP_PREFIX: ${BACKUP_PREFIX:?}/main
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_RETAIN_FULL: "30"
+    volumes:
+      - pg-data:/var/lib/postgresql:ro
+      - pg-socket:/var/run/postgresql
+      - pg-wal:/wal
+    secrets:
+      - source: db_superuser_password
+      - source: backup_encryption_key
+      - source: r2_access_key_id
+      - source: r2_secret_access_key
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  vault-backup:
+    <<: *backup
+    environment:
+      BACKUP_PREFIX: ${BACKUP_PREFIX:?}/vault
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_RETAIN_FULL: "7"
+    volumes:
+      - vault-data:/var/lib/postgresql:ro
+      - vault-socket:/var/run/postgresql
+      - vault-wal:/wal
+    secrets:
+      - { source: vault_superuser_password, target: db_superuser_password }
+      - source: backup_encryption_key
+      - source: r2_access_key_id
+      - source: r2_secret_access_key
+    depends_on:
+      vault-db: { condition: service_healthy }
 
   migrate:
     <<: *hardened
@@ -59,21 +137,37 @@ services:
     restart: "no"
     network_mode: none
     environment:
-      <<: *app-env
+      APP_ENV: production
+      APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?}
       APP_DATABASE_URL: postgres://migrator@localhost/app?host=/var/run/postgresql
       APP_DATABASE_PASSWORD_FILE: /run/secrets/db_migrator_password
-    volumes: [pg-socket:/var/run/postgresql]
-    secrets: [db_migrator_password]
+      APP_VAULT_DATABASE_URL: postgres://migrator@localhost/vault?host=/var/run/vault
+      APP_VAULT_DATABASE_PASSWORD_FILE: /run/secrets/vault_migrator_password
+    volumes: [pg-socket:/var/run/postgresql, vault-socket:/var/run/vault]
+    secrets: [db_migrator_password, vault_migrator_password]
     depends_on:
       postgres: { condition: service_healthy }
+      vault-db: { condition: service_healthy }
 
   app:
     <<: *hardened
     image: ${APP_IMAGE:?}
     command: [serve]
     environment: *app-env
-    volumes: [pg-socket:/var/run/postgresql, ./plans.toml:/etc/backend/plans.toml:ro]
-    secrets: [db_app_password, password_pepper, resend_api_key, resend_webhook_secret, paddle_api_key, paddle_webhook_secret]
+    volumes:
+      - pg-socket:/var/run/postgresql
+      - vault-socket:/var/run/vault
+      - ./plans.toml:/etc/backend/plans.toml:ro
+    secrets:
+      - db_app_password
+      - vault_app_password
+      - master_key
+      - blind_index_key
+      - password_pepper
+      - resend_api_key
+      - resend_webhook_secret
+      - paddle_api_key
+      - paddle_webhook_secret
     networks: [edge]
     deploy:
       replicas: 2
@@ -98,18 +192,31 @@ services:
 
 networks:
   edge: {}
+  backup: {}
 
 volumes:
   pg-data: {}
   pg-socket: {}
+  pg-wal: {}
+  vault-data: {}
+  vault-socket: {}
+  vault-wal: {}
 
 secrets:
   db_superuser_password: { file: ./secrets/db_superuser_password }
   db_migrator_password: { file: ./secrets/db_migrator_password }
   db_app_password: { file: ./secrets/db_app_password }
+  vault_superuser_password: { file: ./secrets/vault_superuser_password }
+  vault_migrator_password: { file: ./secrets/vault_migrator_password }
+  vault_app_password: { file: ./secrets/vault_app_password }
+  master_key: { file: ./secrets/master_key }
+  blind_index_key: { file: ./secrets/blind_index_key }
+  backup_encryption_key: { file: ./secrets/backup_encryption_key }
   password_pepper: { file: ./secrets/password_pepper }
   resend_api_key: { file: ./secrets/resend_api_key }
   resend_webhook_secret: { file: ./secrets/resend_webhook_secret }
   paddle_api_key: { file: ./secrets/paddle_api_key }
   paddle_webhook_secret: { file: ./secrets/paddle_webhook_secret }
+  r2_access_key_id: { file: ./secrets/r2_access_key_id }
+  r2_secret_access_key: { file: ./secrets/r2_secret_access_key }
   cloudflared_credentials: { file: ./secrets/cloudflared_credentials.json }

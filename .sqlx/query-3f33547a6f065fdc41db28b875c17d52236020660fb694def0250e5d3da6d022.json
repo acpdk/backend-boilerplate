@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy.requests SET result = $2, status = 'ready', completed_at = now(),\n           expires_at = now() + make_interval(days => $3)\n         WHERE id = $1 AND status = 'pending' RETURNING requested_by",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "requested_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy.requests",
+            "name": "requested_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3f33547a6f065fdc41db28b875c17d52236020660fb694def0250e5d3da6d022"
+}

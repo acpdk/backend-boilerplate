@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT result AS \"result!\" FROM privacy.requests\n           WHERE id = $1 AND (user_id = $2 OR org_id = $2) AND status = 'ready' AND expires_at > now() AND result IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "result!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "privacy.requests",
+            "name": "result"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "45560b1e3a8de5b6c4fe17117f2572e9229e3cab3f07f86d172b8cc3c7361b3f"
+}
