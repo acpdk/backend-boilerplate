@@ -15,6 +15,7 @@ app = { path = "app" }
 identity = { path = "modules/identity" }
 tenancy = { path = "modules/tenancy" }
 mail = { path = "modules/mail" }
+billing = { path = "modules/billing" }
 axum = { version = "0.8.9", features = ["macros", "http2"] }
 http = "1.5.0"
 argon2 = "0.6.0"
@@ -27,6 +28,7 @@ rand = "0.10.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
 sha1 = "0.11.0"
 sha2 = "0.11.1"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 totp-rs = { version = "6.0.0", features = ["otpauth"] }
 webauthn-rs = "0.6.2"

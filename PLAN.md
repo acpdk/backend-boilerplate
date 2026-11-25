@@ -612,6 +612,16 @@ Status: done locally (80 tests); staging delivery needs a real Resend key and ve
 
 Exit: sandbox checkout grants entitlements; replayed and out-of-order webhooks are handled.
 
+Status: done locally (93 tests); the sandbox checkout needs a Paddle sandbox account. Implementation notes:
+- The frontend opens Paddle.js with `customData: { org_id }`, taken from `GET /orgs/{org_id}/billing` (`checkout.custom_data`, plus `checkout.customer_id` once one exists). Paddle copies it to the subscription, and that is how webhooks find the organization. Subscriptions created outside this flow have no `org_id` and are ignored with a warning.
+- Webhooks verify `Paddle-Signature` (`ts:body`, HMAC-SHA256 hex, any `h1` during secret rotation). Tolerance is 60 s instead of the SDK's 5 s to absorb clock skew; replays are still rejected by `event_id`. Events are stored and applied by a job, so the endpoint answers immediately.
+- A state is applied only if it is newer than the stored one (`source_updated_at`), so out-of-order and replayed events are harmless. A subscription id can never change organization.
+- Nightly reconciliation pages through `GET /subscriptions` and applies the same logic.
+- Entitlements are the free plan plus every active, trialing or past-due subscription item mapped through `plans.toml`. Features are merged and limits take the highest value. Products call `billing::entitlements(&state, org_id).await?.require("feature")?` or `.require_below("limit", used)?`, which answer `402 /problems/upgrade-required`.
+- Deleting an organization cancels its Paddle subscriptions immediately and removes local billing rows.
+- Billing tables carry `org_id` without a foreign key, so organization deletion never blocks on billing and the cleanup job can still read the rows under RLS.
+- Not exercised against real Paddle: portal sessions, reconciliation paging and cancellation calls. They need sandbox credentials.
+
 ### Phase 5 — Privacy and audit
 - Field encryption, `vault`, blind index, crypto-shredding
 - Consents, GPC, user and org export, erasure with grace period, retention jobs, RoPA

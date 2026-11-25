@@ -1,0 +1,10 @@
+[free]
+name = "Free"
+features = []
+limits = { members = 3 }
+
+[plans.pro]
+name = "Pro"
+prices = ["pri_replace_with_monthly_price_id", "pri_replace_with_yearly_price_id"]
+features = ["priority_support"]
+limits = { members = 25 }

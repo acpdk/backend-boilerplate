@@ -1,5 +1,6 @@
 use std::process::ExitCode;
 
+use billing::Billing;
 use identity::Identity;
 use kernel::{Config, Env, Kernel, Module, StartupError, telemetry};
 use mail::Mail;
@@ -34,7 +35,7 @@ async fn run() -> Result<(), StartupError> {
 
 fn modules() -> Vec<Box<dyn Module>> {
     let mut modules: Vec<Box<dyn Module>> =
-        vec![Box::new(Kernel), Box::new(Mail), Box::new(Identity), Box::new(Tenancy)];
+        vec![Box::new(Kernel), Box::new(Mail), Box::new(Identity), Box::new(Tenancy), Box::new(Billing)];
     modules.extend(app::modules());
     modules
 }

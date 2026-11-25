@@ -19,6 +19,10 @@ x-app-env: &app-env
   MAIL_FROM: ${MAIL_FROM:?}
   RESEND_API_KEY_FILE: /run/secrets/resend_api_key
   RESEND_WEBHOOK_SECRET_FILE: /run/secrets/resend_webhook_secret
+  BILLING_PLANS_FILE: /etc/backend/plans.toml
+  PADDLE_ENVIRONMENT: ${PADDLE_ENVIRONMENT:?}
+  PADDLE_API_KEY_FILE: /run/secrets/paddle_api_key
+  PADDLE_WEBHOOK_SECRET_FILE: /run/secrets/paddle_webhook_secret
 
 services:
   postgres:
@@ -68,8 +72,8 @@ services:
     image: ${APP_IMAGE:?}
     command: [serve]
     environment: *app-env
-    volumes: [pg-socket:/var/run/postgresql]
-    secrets: [db_app_password, password_pepper, resend_api_key, resend_webhook_secret]
+    volumes: [pg-socket:/var/run/postgresql, ./plans.toml:/etc/backend/plans.toml:ro]
+    secrets: [db_app_password, password_pepper, resend_api_key, resend_webhook_secret, paddle_api_key, paddle_webhook_secret]
     networks: [edge]
     deploy:
       replicas: 2
@@ -106,4 +110,6 @@ secrets:
   password_pepper: { file: ./secrets/password_pepper }
   resend_api_key: { file: ./secrets/resend_api_key }
   resend_webhook_secret: { file: ./secrets/resend_webhook_secret }
+  paddle_api_key: { file: ./secrets/paddle_api_key }
+  paddle_webhook_secret: { file: ./secrets/paddle_webhook_secret }
   cloudflared_credentials: { file: ./secrets/cloudflared_credentials.json }

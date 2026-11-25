@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, status, price_ids, current_period_end, scheduled_change, scheduled_change_at\n         FROM billing.subscriptions WHERE org_id = $1 ORDER BY source_updated_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "billing.subscriptions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "billing.subscriptions",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "price_ids",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "billing.subscriptions",
+            "name": "price_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "current_period_end",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "billing.subscriptions",
+            "name": "current_period_end"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "scheduled_change",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "billing.subscriptions",
+            "name": "scheduled_change"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "scheduled_change_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "billing.subscriptions",
+            "name": "scheduled_change_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "3d2e11c90d21e6f30d1df2231e71b5d99e2f87c2bc8d92636174800e9b84415c"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT paddle_customer_id FROM billing.customers WHERE org_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "paddle_customer_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "billing.customers",
+            "name": "paddle_customer_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f2428e9602f6d13f459ef091cf6a4433f448ce38c213c15691fc55f57f55727f"
+}

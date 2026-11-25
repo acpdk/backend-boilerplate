@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM billing.webhook_events WHERE received_at < now() - interval '90 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c02e43379f43f5192de2a82dffae1f5e956f6ca9f9ef8515ef2c3791b28293b1"
+}

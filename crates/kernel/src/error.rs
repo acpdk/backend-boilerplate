@@ -25,6 +25,8 @@ pub enum AppError {
     NotFound,
     #[error("conflict: {0}")]
     Conflict(String),
+    #[error("upgrade required: {0}")]
+    UpgradeRequired(String),
     #[error("payload too large")]
     PayloadTooLarge,
     #[error("too many requests")]
@@ -51,6 +53,9 @@ impl AppError {
             }
             Self::NotFound => (StatusCode::NOT_FOUND, "not-found", "Not found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict", "Conflict"),
+            Self::UpgradeRequired(_) => {
+                (StatusCode::PAYMENT_REQUIRED, "upgrade-required", "Upgrade required")
+            }
             Self::PayloadTooLarge => {
                 (StatusCode::PAYLOAD_TOO_LARGE, "payload-too-large", "Payload too large")
             }
@@ -77,7 +82,9 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, code, title) = self.problem();
         let detail = match &self {
-            Self::Invalid(detail) | Self::Conflict(detail) => Some(detail.clone()),
+            Self::Invalid(detail) | Self::Conflict(detail) | Self::UpgradeRequired(detail) => {
+                Some(detail.clone())
+            }
             Self::Internal(error) => {
                 tracing::error!(error = %error, "internal error");
                 None
