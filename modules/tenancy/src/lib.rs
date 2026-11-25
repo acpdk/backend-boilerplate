@@ -7,15 +7,12 @@ mod roles;
 
 use std::sync::Arc;
 
-use axum::{
-    Router,
-    routing::{delete, get, patch, post},
-};
 use identity::UserRegistered;
 use kernel::{
     AppState, Env, Event, JobSpec, Module, Permission, Services, StartupError, Trigger, privacy::PersonalData,
 };
 use sqlx::migrate::Migrator;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub use member::{Actor, Member};
 pub use orgs::{OrgCreated, OrgDeleted};
@@ -53,20 +50,20 @@ impl Module for Tenancy {
         &MIGRATIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
-            .route("/orgs", get(orgs::list).post(orgs::create_org))
-            .route("/orgs/{org_id}", get(orgs::get).patch(orgs::update).delete(orgs::delete))
-            .route("/orgs/{org_id}/transfer", post(orgs::transfer))
-            .route("/orgs/{org_id}/members", get(orgs::members))
-            .route("/orgs/{org_id}/members/{user_id}", patch(orgs::change_role).delete(orgs::remove_member))
-            .route("/orgs/{org_id}/roles", get(roles::list).post(roles::create))
-            .route("/orgs/{org_id}/roles/{role_id}", patch(roles::update).delete(roles::delete))
-            .route("/orgs/{org_id}/invitations", get(invitations::list).post(invitations::create))
-            .route("/orgs/{org_id}/invitations/{id}", delete(invitations::revoke))
-            .route("/orgs/{org_id}/api-keys", get(api_keys::list).post(api_keys::create))
-            .route("/orgs/{org_id}/api-keys/{id}", delete(api_keys::revoke))
-            .route("/invitations/accept", post(invitations::accept))
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new()
+            .routes(routes!(orgs::list, orgs::create_org))
+            .routes(routes!(orgs::get, orgs::update, orgs::delete))
+            .routes(routes!(orgs::transfer))
+            .routes(routes!(orgs::members))
+            .routes(routes!(orgs::change_role, orgs::remove_member))
+            .routes(routes!(roles::list, roles::create))
+            .routes(routes!(roles::update, roles::delete))
+            .routes(routes!(invitations::list, invitations::create))
+            .routes(routes!(invitations::revoke))
+            .routes(routes!(api_keys::list, api_keys::create))
+            .routes(routes!(api_keys::revoke))
+            .routes(routes!(invitations::accept))
     }
 
     fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {

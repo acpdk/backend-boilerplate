@@ -21,6 +21,8 @@ pub enum AppError {
     Forbidden,
     #[error("recent authentication required")]
     StepUpRequired,
+    #[error("challenge required")]
+    ChallengeRequired,
     #[error("not found")]
     NotFound,
     #[error("conflict: {0}")]
@@ -48,6 +50,7 @@ impl AppError {
             Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated", "Authentication required"),
             Self::MfaRequired => (StatusCode::UNAUTHORIZED, "mfa-required", "Second factor required"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Forbidden"),
+            Self::ChallengeRequired => (StatusCode::FORBIDDEN, "challenge-required", "Challenge required"),
             Self::StepUpRequired => {
                 (StatusCode::FORBIDDEN, "step-up-required", "Recent authentication required")
             }
@@ -68,8 +71,8 @@ impl AppError {
     }
 }
 
-#[derive(Serialize)]
-struct Problem {
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct Problem {
     #[serde(rename = "type")]
     kind: String,
     title: &'static str,

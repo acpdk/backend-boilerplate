@@ -21,6 +21,8 @@ audit = { path = "modules/audit" }
 axum = { version = "0.8.9", features = ["macros", "http2"] }
 http = "1.5.0"
 aes-gcm = "0.11.1"
+utoipa = { version = "6.0.0", features = ["uuid", "time"] }
+utoipa-axum = "0.3.0"
 argon2 = "0.6.0"
 askama = "0.16.1"
 hmac = "0.13.0"
@@ -28,7 +30,7 @@ base64 = "0.23.1"
 hex = "0.4.3"
 moka = { version = "0.12.16", features = ["sync"] }
 rand = "0.10.4"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form"] }
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
@@ -66,6 +68,7 @@ print_stdout = "deny"
 print_stderr = "deny"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+too_many_lines = "allow"
 
 [profile.release]
 opt-level = 3

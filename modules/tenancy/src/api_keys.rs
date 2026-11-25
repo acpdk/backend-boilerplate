@@ -14,7 +14,7 @@ use crate::{
     orgs::clean_name,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ApiKey {
     id: Uuid,
     name: String,
@@ -27,6 +27,7 @@ pub(crate) struct ApiKey {
     expires_at: Option<OffsetDateTime>,
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/api-keys", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = Vec<ApiKey>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     member: Member,
@@ -45,7 +46,7 @@ pub(crate) async fn list(
     Ok(Json(keys))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateKey {
     name: String,
@@ -53,6 +54,7 @@ pub(crate) struct CreateKey {
     expires_in_days: Option<u16>,
 }
 
+#[utoipa::path(post, path = "/orgs/{org_id}/api-keys", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), request_body = CreateKey, responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn create(
     State(state): State<AppState>,
     member: Member,
@@ -83,6 +85,7 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "key": key }))))
 }
 
+#[utoipa::path(delete, path = "/orgs/{org_id}/api-keys/{id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path), ("id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn revoke(
     State(state): State<AppState>,
     member: Member,

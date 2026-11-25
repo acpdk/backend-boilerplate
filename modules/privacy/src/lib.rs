@@ -5,7 +5,6 @@ mod exports;
 
 use std::{sync::Arc, time::Duration};
 
-use axum::{Router, routing::get};
 use kernel::{
     AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger, db,
     mail::{Message, queue_mail},
@@ -13,6 +12,7 @@ use kernel::{
 };
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Transaction, migrate::Migrator};
+use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 pub use consents::has_consent;
@@ -110,14 +110,14 @@ impl Module for Privacy {
         &MIGRATIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
-            .route("/privacy/consents", get(consents::list).put(consents::update))
-            .route("/privacy/exports", get(exports::list_user).post(exports::request_user))
-            .route("/privacy/exports/{id}", get(exports::download_user))
-            .route("/privacy/erasure", get(erasure::status).post(erasure::schedule).delete(erasure::cancel))
-            .route("/orgs/{org_id}/exports", get(exports::list_org).post(exports::request_org))
-            .route("/orgs/{org_id}/exports/{id}", get(exports::download_org))
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new()
+            .routes(routes!(consents::list, consents::update))
+            .routes(routes!(exports::list_user, exports::request_user))
+            .routes(routes!(exports::download_user))
+            .routes(routes!(erasure::status, erasure::schedule, erasure::cancel))
+            .routes(routes!(exports::list_org, exports::request_org))
+            .routes(routes!(exports::download_org))
     }
 
     fn jobs(&self) -> Vec<JobSpec> {

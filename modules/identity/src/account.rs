@@ -153,7 +153,7 @@ fn locale(requested: Option<&str>, headers: &HeaderMap) -> &'static str {
     negotiate_locale(requested.or(accept))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Signup {
     email: String,
@@ -163,6 +163,7 @@ pub(crate) struct Signup {
     locale: Option<String>,
 }
 
+#[utoipa::path(post, path = "/auth/signup", tag = "identity", request_body = Signup, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn signup(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
@@ -171,7 +172,7 @@ pub(crate) async fn signup(
 ) -> Result<StatusCode, AppError> {
     let locale = locale(input.locale.as_deref(), &headers);
     let service = service(&state)?;
-    service.signup_limit.hit(&ip.to_string())?;
+    service.guard(&service.signup_limit, &ip.to_string(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let name = clean_name(&input.name)?;
     check_policy(&input.password, &email, false, &service.product)?;
@@ -213,12 +214,13 @@ pub(crate) async fn signup(
     Ok(StatusCode::ACCEPTED)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TokenInput {
     token: String,
 }
 
+#[utoipa::path(post, path = "/auth/verify-email", tag = "identity", request_body = TokenInput, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn verify_email(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -240,13 +242,14 @@ pub(crate) async fn verify_email(
     Ok((set_cookie(&token, service), Json(json!({ "mfa_required": false }))).into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Credentials {
     email: String,
     password: String,
 }
 
+#[utoipa::path(post, path = "/auth/login", tag = "identity", request_body = Credentials, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn login(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -254,7 +257,7 @@ pub(crate) async fn login(
     Json(input): Json<Credentials>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.login_limit.hit(&ip.0.to_string())?;
+    service.guard(&service.login_limit, &ip.0.to_string(), &headers, ip.0).await?;
     let email = normalize_email(&input.email).unwrap_or_default();
     if service.account_failures.exceeded(&email) {
         return Err(AppError::RateLimited { retry_after_secs: 900 });
@@ -313,12 +316,13 @@ pub(crate) async fn login(
     Ok((set_cookie(&token, service), Json(json!({ "mfa_required": account.mfa }))).into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PasswordInput {
     password: String,
 }
 
+#[utoipa::path(post, path = "/auth/reauthenticate", tag = "identity", request_body = PasswordInput, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn reauthenticate(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -337,19 +341,21 @@ pub(crate) async fn reauthenticate(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmailInput {
     email: String,
 }
 
+#[utoipa::path(post, path = "/auth/password/forgot", tag = "identity", request_body = EmailInput, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn forgot_password(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Json(input): Json<EmailInput>,
 ) -> Result<StatusCode, AppError> {
     let service = service(&state)?;
-    service.signup_limit.hit(&ip.to_string())?;
+    service.guard(&service.signup_limit, &ip.to_string(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let mut tx = state.db.begin().await?;
     if let Some(user) = sqlx::query!(
@@ -367,13 +373,14 @@ pub(crate) async fn forgot_password(
     Ok(StatusCode::ACCEPTED)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResetInput {
     token: String,
     password: String,
 }
 
+#[utoipa::path(post, path = "/auth/password/reset", tag = "identity", request_body = ResetInput, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn reset_password(
     State(state): State<AppState>,
     Json(input): Json<ResetInput>,
@@ -416,13 +423,14 @@ async fn store_password(conn: &mut PgConnection, user_id: Uuid, hash: &str) -> R
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangePassword {
     current_password: Option<String>,
     new_password: String,
 }
 
+#[utoipa::path(post, path = "/auth/password", tag = "identity", request_body = ChangePassword, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn change_password(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -453,7 +461,7 @@ pub(crate) async fn change_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Me {
     id: Uuid,
     email: String,
@@ -465,6 +473,7 @@ pub(crate) struct Me {
     created_at: OffsetDateTime,
 }
 
+#[utoipa::path(get, path = "/me", tag = "identity", responses((status = 200, body = Me), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn me(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -486,13 +495,14 @@ pub(crate) async fn me(
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateMe {
     name: Option<String>,
     locale: Option<String>,
 }
 
+#[utoipa::path(patch, path = "/me", tag = "identity", request_body = UpdateMe, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn update_me(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,

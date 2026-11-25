@@ -28,7 +28,7 @@ pub(crate) struct BuildExport {
     subject: Subject,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ExportView {
     id: Uuid,
     status: String,
@@ -122,6 +122,7 @@ async fn download(state: &AppState, subject: Subject, id: Uuid) -> Result<Respon
         .into_response())
 }
 
+#[utoipa::path(post, path = "/privacy/exports", tag = "privacy", responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn request_user(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -129,6 +130,7 @@ pub(crate) async fn request_user(
     create(&state, Subject::User(session.user_id), session.user_id).await
 }
 
+#[utoipa::path(post, path = "/orgs/{org_id}/exports", tag = "privacy", params(("org_id" = uuid::Uuid, Path)), responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn request_org(
     State(state): State<AppState>,
     member: Member,
@@ -137,6 +139,7 @@ pub(crate) async fn request_org(
     create(&state, Subject::Org(member.org_id), requester).await
 }
 
+#[utoipa::path(get, path = "/privacy/exports", tag = "privacy", responses((status = 200, body = Vec<ExportView>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list_user(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -144,6 +147,7 @@ pub(crate) async fn list_user(
     list(&state, Subject::User(session.user_id)).await
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/exports", tag = "privacy", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = Vec<ExportView>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list_org(
     State(state): State<AppState>,
     member: Member,
@@ -152,6 +156,7 @@ pub(crate) async fn list_org(
     list(&state, Subject::Org(member.org_id)).await
 }
 
+#[utoipa::path(get, path = "/privacy/exports/{id}", tag = "privacy", params(("id" = uuid::Uuid, Path)), responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn download_user(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -160,6 +165,7 @@ pub(crate) async fn download_user(
     download(&state, Subject::User(session.user_id), id).await
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/exports/{id}", tag = "privacy", params(("org_id" = uuid::Uuid, Path), ("id" = uuid::Uuid, Path)), responses((status = 200, description = "Export document"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn download_org(
     State(state): State<AppState>,
     member: Member,

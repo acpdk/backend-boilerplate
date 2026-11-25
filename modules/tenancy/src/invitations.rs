@@ -23,13 +23,14 @@ use crate::{
 
 const INVITATION_TTL_SECS: f64 = 604_800.0;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Invite {
     email: String,
     role_id: Uuid,
 }
 
+#[utoipa::path(post, path = "/orgs/{org_id}/invitations", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), request_body = Invite, responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn create(
     State(state): State<AppState>,
     member: Member,
@@ -108,7 +109,7 @@ fn invitation_notice(locale: &str, org: &str, url: String) -> Notice {
 
 const INVITATION_EMAIL: &str = "tenancy.invitations.email";
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Invitation {
     id: Uuid,
     email: String,
@@ -117,6 +118,7 @@ pub(crate) struct Invitation {
     expires_at: OffsetDateTime,
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/invitations", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = Vec<Invitation>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     member: Member,
@@ -141,6 +143,7 @@ pub(crate) async fn list(
     Ok(Json(invitations))
 }
 
+#[utoipa::path(delete, path = "/orgs/{org_id}/invitations/{id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path), ("id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn revoke(
     State(state): State<AppState>,
     member: Member,
@@ -160,12 +163,13 @@ pub(crate) async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Accept {
     token: String,
 }
 
+#[utoipa::path(post, path = "/invitations/accept", tag = "tenancy", request_body = Accept, responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn accept(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,

@@ -6,10 +6,6 @@ mod sync;
 
 use std::{fs, sync::Arc, time::Duration};
 
-use axum::{
-    Router,
-    routing::{get, post},
-};
 use kernel::{
     AppError, AppState, ConfigError, Env, Event, JobSpec, Module, Outbound, Permission, Secret, Services,
     StartupError, Trigger, db,
@@ -17,6 +13,7 @@ use kernel::{
 use moka::sync::Cache;
 use sqlx::migrate::Migrator;
 use tenancy::OrgDeleted;
+use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 pub use plans::{Catalog, Entitlements, Plan};
@@ -120,12 +117,12 @@ impl Module for Billing {
         &MIGRATIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
-            .route("/billing/plans", get(routes::plans))
-            .route("/orgs/{org_id}/billing", get(routes::overview))
-            .route("/orgs/{org_id}/billing/portal", post(routes::portal))
-            .route("/webhooks/paddle", post(routes::webhook))
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new()
+            .routes(routes!(routes::plans))
+            .routes(routes!(routes::overview))
+            .routes(routes!(routes::portal))
+            .routes(routes!(routes::webhook))
     }
 
     fn personal_data(&self) -> Option<Arc<dyn kernel::privacy::PersonalData>> {

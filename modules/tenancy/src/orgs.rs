@@ -110,7 +110,7 @@ pub(crate) async fn create_personal(state: AppState, event: UserRegistered) -> R
     create(&state, "Personal", event.user_id, true).await.map(|_| ())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct OrgSummary {
     id: Uuid,
     name: String,
@@ -118,6 +118,7 @@ pub(crate) struct OrgSummary {
     role: String,
 }
 
+#[utoipa::path(get, path = "/orgs", tag = "tenancy", responses((status = 200, body = Vec<OrgSummary>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -138,12 +139,13 @@ pub(crate) async fn list(
     Ok(Json(orgs))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateOrg {
     name: String,
 }
 
+#[utoipa::path(post, path = "/orgs", tag = "tenancy", request_body = CreateOrg, responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn create_org(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -157,7 +159,7 @@ pub(crate) async fn create_org(
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct OrgDetail {
     id: Uuid,
     name: String,
@@ -169,6 +171,7 @@ pub(crate) struct OrgDetail {
     permissions: Vec<&'static str>,
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = OrgDetail), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn get(State(state): State<AppState>, member: Member) -> Result<Json<OrgDetail>, AppError> {
     let mut tx = member.tx(&state.db).await?;
     let org = sqlx::query!(
@@ -190,13 +193,14 @@ pub(crate) async fn get(State(state): State<AppState>, member: Member) -> Result
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateOrg {
     name: Option<String>,
     require_mfa: Option<bool>,
 }
 
+#[utoipa::path(patch, path = "/orgs/{org_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), request_body = UpdateOrg, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn update(
     State(state): State<AppState>,
     member: Member,
@@ -219,6 +223,7 @@ pub(crate) async fn update(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(delete, path = "/orgs/{org_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn delete(State(state): State<AppState>, member: Member) -> Result<StatusCode, AppError> {
     member.require_owner()?;
     let mut tx = member.tx(&state.db).await?;
@@ -238,7 +243,7 @@ pub(crate) async fn delete(State(state): State<AppState>, member: Member) -> Res
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct MemberInfo {
     user_id: Uuid,
     email: String,
@@ -249,6 +254,7 @@ pub(crate) struct MemberInfo {
     joined_at: OffsetDateTime,
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/members", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = Vec<MemberInfo>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn members(
     State(state): State<AppState>,
     member: Member,
@@ -316,12 +322,13 @@ async fn owners(conn: &mut PgConnection, org_id: Uuid) -> Result<i64, AppError> 
     .await?)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeRole {
     role_id: Uuid,
 }
 
+#[utoipa::path(patch, path = "/orgs/{org_id}/members/{user_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path), ("user_id" = uuid::Uuid, Path)), request_body = ChangeRole, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn change_role(
     State(state): State<AppState>,
     member: Member,
@@ -366,6 +373,7 @@ pub(crate) async fn change_role(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(delete, path = "/orgs/{org_id}/members/{user_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path), ("user_id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn remove_member(
     State(state): State<AppState>,
     member: Member,
@@ -402,12 +410,13 @@ pub(crate) async fn remove_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Transfer {
     user_id: Uuid,
 }
 
+#[utoipa::path(post, path = "/orgs/{org_id}/transfer", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), request_body = Transfer, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn transfer(
     State(state): State<AppState>,
     member: Member,

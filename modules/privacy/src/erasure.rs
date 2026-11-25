@@ -29,6 +29,7 @@ async fn check(state: &AppState, subject: Subject) -> Result<(), AppError> {
     Ok(())
 }
 
+#[utoipa::path(post, path = "/privacy/erasure", tag = "privacy", responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn schedule(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -65,6 +66,7 @@ pub(crate) async fn schedule(
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": request.id, "due_at": due_at }))))
 }
 
+#[utoipa::path(get, path = "/privacy/erasure", tag = "privacy", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn status(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -82,6 +84,7 @@ pub(crate) async fn status(
     Ok(Json(json!({ "id": request.id, "due_at": due_at })))
 }
 
+#[utoipa::path(delete, path = "/privacy/erasure", tag = "privacy", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn cancel(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,

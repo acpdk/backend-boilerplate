@@ -25,9 +25,14 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), StartupError> {
-    if std::env::args().nth(1).as_deref() == Some("ropa") {
-        std::io::stdout().write_all(kernel::privacy::ropa(&modules()).as_bytes())?;
-        return Ok(());
+    match std::env::args().nth(1).as_deref() {
+        Some("ropa") => return Ok(std::io::stdout().write_all(kernel::privacy::ropa(&modules()).as_bytes())?),
+        Some("openapi") => {
+            let document =
+                kernel::http::openapi(&modules()).to_pretty_json().map_err(std::io::Error::other)?;
+            return Ok(std::io::stdout().write_all(format!("{document}\n").as_bytes())?);
+        }
+        _ => {}
     }
     let env = Env::process();
     let config = Config::from_env(&env);

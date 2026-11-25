@@ -15,6 +15,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use std::sync::Arc;
+
 use tower::{ServiceBuilder, load_shed::error::Overloaded, timeout::error::Elapsed};
 use tower_http::{
     catch_panic::CatchPanicLayer,
@@ -22,6 +24,14 @@ use tower_http::{
     set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
 };
+use utoipa::{
+    Modify, OpenApi as OpenApiDoc,
+    openapi::{
+        OpenApi,
+        security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme},
+    },
+};
+use utoipa_axum::router::OpenApiRouter;
 
 use crate::{AppError, AppState, Module};
 
@@ -89,8 +99,41 @@ pub fn ip_prefix(ip: IpAddr) -> String {
     }
 }
 
+struct Security;
+
+impl Modify for Security {
+    fn modify(&self, openapi: &mut OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("__Host-session"))),
+        );
+        components.add_security_scheme("api_key", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+    }
+}
+
+#[derive(OpenApiDoc)]
+#[openapi(
+    info(title = "Backend API", version = "1"),
+    components(schemas(crate::error::Problem)),
+    security(("session" = []), ("api_key" = [])),
+    modifiers(&Security)
+)]
+struct ApiDoc;
+
+fn api(modules: &[Box<dyn Module>]) -> (Router<AppState>, OpenApi) {
+    let routes = modules.iter().fold(OpenApiRouter::new(), |router, module| router.merge(module.routes()));
+    OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/api/v1", routes).split_for_parts()
+}
+
+#[must_use]
+pub fn openapi(modules: &[Box<dyn Module>]) -> OpenApi {
+    api(modules).1
+}
+
 pub fn router(state: AppState, modules: &[Box<dyn Module>]) -> Router {
-    let api = modules.iter().fold(Router::new(), |router, module| router.merge(module.routes()));
+    let (api, document) = api(modules);
+    let document = Arc::new(document);
     let config = &state.config;
     let middleware = ServiceBuilder::new()
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
@@ -111,7 +154,8 @@ pub fn router(state: AppState, modules: &[Box<dyn Module>]) -> Router {
     Router::new()
         .route("/livez", get(|| async { StatusCode::NO_CONTENT }))
         .route("/readyz", get(readyz))
-        .nest("/api/v1", api)
+        .route("/api/v1/openapi.json", get(move || async move { axum::Json(Arc::clone(&document)) }))
+        .merge(api)
         .fallback(|| async { AppError::NotFound })
         .layer(middleware)
         .with_state(state)

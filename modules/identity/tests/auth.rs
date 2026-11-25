@@ -336,3 +336,89 @@ async fn alerts_on_sign_in_from_a_new_network(db: PgPool) {
             .unwrap();
     assert_eq!(logins, 3);
 }
+
+#[sqlx::test(migrations = false)]
+async fn magic_links_only_work_in_the_requesting_browser(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let requested = post(&app, "/auth/magic-link", json!({ "email": "ada@example.com" }), None).await;
+    assert_eq!(requested.status, StatusCode::ACCEPTED);
+    let binding = requested.cookie("__Host-magic").unwrap();
+    let unknown = post(&app, "/auth/magic-link", json!({ "email": "ghost@example.com" }), None).await;
+    assert_eq!(unknown.status, StatusCode::ACCEPTED);
+    assert!(unknown.cookie("__Host-magic").is_some());
+    app.run_jobs().await;
+    let token = link_token(&app, "ada@example.com");
+
+    let other_browser = post(&app, "/auth/magic-link/verify", json!({ "token": token }), None).await;
+    assert_eq!(other_browser.status, StatusCode::UNAUTHORIZED);
+    let cookie = Some(format!("__Host-magic={binding}"));
+    let verified = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/magic-link/verify",
+            Some(json!({ "token": token })),
+            cookie.clone(),
+            &[],
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK);
+    let session = verified.cookie("__Host-session").unwrap();
+    assert_eq!(get(&app, "/me", Some(&session)).await.status, StatusCode::OK);
+    let reused = app
+        .send(Method::POST, "/api/v1/auth/magic-link/verify", Some(json!({ "token": token })), cookie, &[])
+        .await;
+    assert_eq!(reused.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn turnstile_is_required_after_the_soft_limit(db: PgPool) {
+    let mut env = ENV.to_vec();
+    env.push(("IDENTITY_TURNSTILE_SECRET", "1x0000000000000000000000000000000AA"));
+    let app = testing::app(db, vec![Box::new(Identity)], &env).await;
+    let attempt = || post(&app, "/auth/password/forgot", json!({ "email": "ada@example.com" }), None);
+    for _ in 0..5 {
+        assert_eq!(attempt().await.status, StatusCode::ACCEPTED);
+    }
+    let challenged = attempt().await;
+    assert_eq!(challenged.status, StatusCode::FORBIDDEN);
+    assert_eq!(challenged.body["type"], "/problems/challenge-required");
+}
+
+#[sqlx::test(migrations = false)]
+async fn oidc_start_uses_pkce_state_and_nonce(db: PgPool) {
+    let mut env = ENV.to_vec();
+    env.extend([
+        ("IDENTITY_OIDC_PROVIDERS", "google"),
+        ("IDENTITY_OIDC_GOOGLE_CLIENT_ID", "client-1"),
+        ("IDENTITY_OIDC_GOOGLE_CLIENT_SECRET", "secret"),
+    ]);
+    let app = testing::app(db, vec![Box::new(Identity)], &env).await;
+    assert_eq!(get(&app, "/auth/providers", None).await.body["providers"], json!(["google"]));
+    let started = post(&app, "/auth/oidc/google/start", json!({}), None).await;
+    assert_eq!(started.status, StatusCode::OK);
+    assert!(started.cookie("__Host-oidc").is_some());
+    let url = url::Url::parse(started.body["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("accounts.google.com"));
+    let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(params["code_challenge_method"], "S256");
+    assert_eq!(params["redirect_uri"], "https://app.example.com/auth/callback/google");
+    assert!(params.contains_key("nonce") && params.contains_key("state"));
+
+    let finish = json!({ "code": "abc", "state": params["state"] });
+    let without_cookie = post(&app, "/auth/oidc/google/finish", finish.clone(), None).await;
+    assert_eq!(without_cookie.status, StatusCode::UNAUTHORIZED);
+    let replayed = post(&app, "/auth/oidc/google/finish", finish, None).await;
+    assert_eq!(replayed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&app, "/auth/oidc/github/start", json!({}), None).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn publishes_the_openapi_document(db: PgPool) {
+    let app = app(db).await;
+    let document = app.request(Method::GET, "/api/v1/openapi.json", None, None).await;
+    assert_eq!(document.status, StatusCode::OK);
+    assert_eq!(document.body["openapi"], "3.1.0");
+    assert!(document.body["paths"]["/api/v1/auth/login"]["post"].is_object());
+    assert!(document.body["components"]["securitySchemes"]["session"].is_object());
+}

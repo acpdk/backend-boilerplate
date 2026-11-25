@@ -13,7 +13,7 @@ use crate::{
     orgs::{clean_name, conflict},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Role {
     id: Uuid,
     name: String,
@@ -21,6 +21,7 @@ pub(crate) struct Role {
     permissions: Vec<&'static str>,
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/roles", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = Vec<Role>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(State(state): State<AppState>, member: Member) -> Result<Json<Vec<Role>>, AppError> {
     member.require(MEMBERS_READ)?;
     let mut tx = member.tx(&state.db).await?;
@@ -47,7 +48,7 @@ pub(crate) async fn list(State(state): State<AppState>, member: Member) -> Resul
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleInput {
     name: Option<String>,
@@ -68,6 +69,7 @@ fn validated(member: &Member, input: &RoleInput) -> Result<(Option<String>, Opti
     Ok((name, permissions))
 }
 
+#[utoipa::path(post, path = "/orgs/{org_id}/roles", tag = "tenancy", params(("org_id" = uuid::Uuid, Path)), request_body = RoleInput, responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn create(
     State(state): State<AppState>,
     member: Member,
@@ -91,6 +93,7 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
+#[utoipa::path(patch, path = "/orgs/{org_id}/roles/{role_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path), ("role_id" = uuid::Uuid, Path)), request_body = RoleInput, responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn update(
     State(state): State<AppState>,
     member: Member,
@@ -120,6 +123,7 @@ pub(crate) async fn update(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(delete, path = "/orgs/{org_id}/roles/{role_id}", tag = "tenancy", params(("org_id" = uuid::Uuid, Path), ("role_id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn delete(
     State(state): State<AppState>,
     member: Member,

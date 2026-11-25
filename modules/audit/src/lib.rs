@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use axum::{Router, extract::State, routing::get};
+use axum::extract::State;
 use identity::Authenticated;
 use kernel::{
     AppError, AppState, Module, Permission, db,
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tenancy::Member;
 use time::OffsetDateTime;
+use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 pub const AUDIT_VIEW: Permission = Permission("audit.view");
@@ -18,10 +19,12 @@ pub const AUDIT_VIEW: Permission = Permission("audit.view");
 static PERMISSIONS: [Permission; 1] = [AUDIT_VIEW];
 const MAX_PAGE: i64 = 200;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct Page {
     #[serde(default, with = "time::serde::rfc3339::option")]
+    #[param(value_type = Option<String>, format = DateTime)]
     before: Option<OffsetDateTime>,
     limit: Option<i64>,
 }
@@ -32,7 +35,7 @@ impl Page {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct Event {
     id: Uuid,
     #[serde(with = "time::serde::rfc3339")]
@@ -43,6 +46,7 @@ pub(crate) struct Event {
     ip_prefix: Option<String>,
 }
 
+#[utoipa::path(get, path = "/me/security-log", tag = "audit", params(Page), responses((status = 200, body = Vec<Event>), (status = "4XX", body = kernel::Problem)))]
 async fn security_log(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -64,6 +68,7 @@ async fn security_log(
     Ok(Json(events))
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/audit-log", tag = "audit", params(("org_id" = uuid::Uuid, Path), Page), responses((status = 200, body = Vec<Event>), (status = "4XX", body = kernel::Problem)))]
 async fn org_log(
     State(state): State<AppState>,
     member: Member,
@@ -97,10 +102,8 @@ impl Module for Audit {
         &PERMISSIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
-            .route("/me/security-log", get(security_log))
-            .route("/orgs/{org_id}/audit-log", get(org_log))
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new().routes(routes!(security_log)).routes(routes!(org_log))
     }
 
     fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {

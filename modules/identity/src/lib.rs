@@ -1,7 +1,9 @@
 mod account;
 mod data;
 mod emails;
+mod magic;
 mod mfa;
+mod oidc;
 mod passkeys;
 mod password;
 mod profile;
@@ -10,14 +12,11 @@ mod session;
 
 use std::{sync::Arc, time::Duration};
 
-use axum::{
-    Router,
-    routing::{delete, get, post},
-};
 use kernel::{
     AppError, AppState, Env, JobSpec, Module, Services, StartupError, Trigger, privacy::PersonalData,
 };
 use sqlx::migrate::Migrator;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub use account::{UserRegistered, normalize_email};
 pub use profile::{UserProfile, find_user, find_users};
@@ -42,29 +41,37 @@ impl Module for Identity {
         &MIGRATIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
-            .route("/auth/signup", post(account::signup))
-            .route("/auth/verify-email", post(account::verify_email))
-            .route("/auth/login", post(account::login))
-            .route("/auth/logout", post(session::logout))
-            .route("/auth/reauthenticate", post(account::reauthenticate))
-            .route("/auth/password", post(account::change_password))
-            .route("/auth/password/forgot", post(account::forgot_password))
-            .route("/auth/password/reset", post(account::reset_password))
-            .route("/auth/sessions", get(session::list).delete(session::revoke_others))
-            .route("/auth/sessions/{id}", delete(session::revoke))
-            .route("/auth/totp", post(mfa::setup).delete(mfa::disable))
-            .route("/auth/totp/confirm", post(mfa::confirm))
-            .route("/auth/mfa/totp", post(mfa::verify_totp))
-            .route("/auth/mfa/recovery", post(mfa::verify_recovery))
-            .route("/auth/passkeys", get(passkeys::list))
-            .route("/auth/passkeys/{id}", delete(passkeys::remove))
-            .route("/auth/passkeys/register/start", post(passkeys::register_start))
-            .route("/auth/passkeys/register/finish", post(passkeys::register_finish))
-            .route("/auth/passkeys/login/start", post(passkeys::login_start))
-            .route("/auth/passkeys/login/finish", post(passkeys::login_finish))
-            .route("/me", get(account::me).patch(account::update_me))
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new()
+            .routes(routes!(account::signup))
+            .routes(routes!(account::verify_email))
+            .routes(routes!(account::login))
+            .routes(routes!(session::logout))
+            .routes(routes!(account::reauthenticate))
+            .routes(routes!(account::change_password))
+            .routes(routes!(account::forgot_password))
+            .routes(routes!(account::reset_password))
+            .routes(routes!(session::list, session::revoke_others))
+            .routes(routes!(session::revoke))
+            .routes(routes!(mfa::setup, mfa::disable))
+            .routes(routes!(mfa::confirm))
+            .routes(routes!(mfa::verify_totp))
+            .routes(routes!(mfa::verify_recovery))
+            .routes(routes!(passkeys::list))
+            .routes(routes!(passkeys::remove))
+            .routes(routes!(passkeys::register_start))
+            .routes(routes!(passkeys::register_finish))
+            .routes(routes!(passkeys::login_start))
+            .routes(routes!(passkeys::login_finish))
+            .routes(routes!(account::me, account::update_me))
+            .routes(routes!(magic::request))
+            .routes(routes!(magic::verify))
+            .routes(routes!(oidc::providers))
+            .routes(routes!(oidc::linked))
+            .routes(routes!(oidc::unlink))
+            .routes(routes!(oidc::start))
+            .routes(routes!(oidc::link))
+            .routes(routes!(oidc::finish))
     }
 
     fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {

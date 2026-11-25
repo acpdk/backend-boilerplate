@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use axum::Router;
 use sqlx::migrate::Migrator;
+use utoipa_axum::router::OpenApiRouter;
 
 use std::sync::Arc;
 
@@ -27,8 +27,8 @@ pub trait Module: Send + Sync + 'static {
         &NO_MIGRATIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new()
     }
 
     fn jobs(&self) -> Vec<JobSpec> {

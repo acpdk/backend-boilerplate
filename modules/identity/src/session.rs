@@ -227,6 +227,7 @@ impl FromRequestParts<AppState> for RecentAuth {
     }
 }
 
+#[utoipa::path(post, path = "/auth/logout", tag = "identity", responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn logout(
     State(state): State<AppState>,
     Session(session): Session,
@@ -243,7 +244,7 @@ pub(crate) async fn logout(
     Ok((StatusCode::NO_CONTENT, cookie("", Duration::ZERO)).into_response())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Device {
     id: Uuid,
     current: bool,
@@ -255,6 +256,7 @@ pub(crate) struct Device {
     last_seen_at: OffsetDateTime,
 }
 
+#[utoipa::path(get, path = "/auth/sessions", tag = "identity", responses((status = 200, body = Vec<Device>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -271,6 +273,7 @@ pub(crate) async fn list(
     Ok(Json(devices))
 }
 
+#[utoipa::path(delete, path = "/auth/sessions/{id}", tag = "identity", params(("id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn revoke(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -296,6 +299,7 @@ pub(crate) async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(delete, path = "/auth/sessions", tag = "identity", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn revoke_others(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,

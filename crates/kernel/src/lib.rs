@@ -21,7 +21,7 @@ pub mod token;
 mod vault;
 
 pub use config::{Config, ConfigError, Env, Environment};
-pub use error::{AppError, StartupError};
+pub use error::{AppError, Problem, StartupError};
 pub use jobs::{Event, JobSpec, Jobs, Trigger, run_due_jobs, run_worker};
 pub use limit::RateLimiter;
 pub use module::{Kernel, Module};

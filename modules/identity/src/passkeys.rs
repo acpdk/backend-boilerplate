@@ -68,6 +68,7 @@ async fn take_ceremony<T: DeserializeOwned>(
     Ok(serde_json::from_value(value)?)
 }
 
+#[utoipa::path(post, path = "/auth/passkeys/register/start", tag = "identity", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn register_start(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -91,14 +92,16 @@ pub(crate) async fn register_start(
     Ok(Json(json!({ "ceremony_id": ceremony_id, "options": options })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RegisterFinish {
     ceremony_id: Uuid,
     name: String,
+    #[schema(value_type = Object)]
     credential: RegisterPublicKeyCredential,
 }
 
+#[utoipa::path(post, path = "/auth/passkeys/register/finish", tag = "identity", request_body = RegisterFinish, responses((status = "2XX", body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn register_finish(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -127,7 +130,7 @@ pub(crate) async fn register_finish(
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct PasskeyInfo {
     id: Uuid,
     name: String,
@@ -137,6 +140,7 @@ pub(crate) struct PasskeyInfo {
     last_used_at: Option<OffsetDateTime>,
 }
 
+#[utoipa::path(get, path = "/auth/passkeys", tag = "identity", responses((status = 200, body = Vec<PasskeyInfo>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -152,6 +156,7 @@ pub(crate) async fn list(
     ))
 }
 
+#[utoipa::path(delete, path = "/auth/passkeys/{id}", tag = "identity", params(("id" = uuid::Uuid, Path)), responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn remove(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -170,6 +175,7 @@ pub(crate) async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(post, path = "/auth/passkeys/login/start", tag = "identity", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn login_start(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
@@ -182,13 +188,15 @@ pub(crate) async fn login_start(
     Ok(Json(json!({ "ceremony_id": ceremony_id, "options": options })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LoginFinish {
     ceremony_id: Uuid,
+    #[schema(value_type = Object)]
     credential: PublicKeyCredential,
 }
 
+#[utoipa::path(post, path = "/auth/passkeys/login/finish", tag = "identity", request_body = LoginFinish, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn login_finish(
     State(state): State<AppState>,
     ip: ClientIp,

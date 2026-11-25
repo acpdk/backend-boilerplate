@@ -14,6 +14,9 @@ pub(crate) enum Email {
     PasskeyAdded,
     PasskeyRemoved,
     NewSignIn { network: String },
+    MagicLink { link: String },
+    ProviderLinked { provider: String },
+    ProviderUnlinked { provider: String },
 }
 
 fn notice(subject: &str, heading: &str, paragraphs: &[&str], action: Option<(&str, &str)>) -> Notice {
@@ -103,6 +106,27 @@ impl Email {
                 "Passkey removed",
                 "A passkey was removed",
                 &["If this was not you, reset your password now."],
+                None,
+            ),
+            Self::MagicLink { link } => notice(
+                "Your sign-in link",
+                "Sign in to your account",
+                &["This link works once, for 15 minutes, in the browser where you requested it."],
+                Some(("Sign in", link)),
+            ),
+            Self::ProviderLinked { provider } => notice(
+                "Sign-in method added",
+                "A new sign-in method was added",
+                &[
+                    &format!("You can now sign in with {provider}."),
+                    "If this was not you, unlink it and reset your password.",
+                ],
+                None,
+            ),
+            Self::ProviderUnlinked { provider } => notice(
+                "Sign-in method removed",
+                "A sign-in method was removed",
+                &[&format!("You can no longer sign in with {provider}.")],
                 None,
             ),
             Self::NewSignIn { network } => notice(
@@ -200,6 +224,29 @@ impl Email {
                 &["Si no fuiste tú, restablece tu contraseña ahora."],
                 None,
             ),
+            Self::MagicLink { link } => notice(
+                "Tu enlace de acceso",
+                "Inicia sesión en tu cuenta",
+                &[
+                    "Este enlace funciona una vez, durante 15 minutos, en el navegador desde el que lo pediste.",
+                ],
+                Some(("Iniciar sesión", link)),
+            ),
+            Self::ProviderLinked { provider } => notice(
+                "Método de acceso añadido",
+                "Se ha añadido un método de acceso",
+                &[
+                    &format!("Ahora puedes iniciar sesión con {provider}."),
+                    "Si no fuiste tú, desvincúlalo y restablece tu contraseña.",
+                ],
+                None,
+            ),
+            Self::ProviderUnlinked { provider } => notice(
+                "Método de acceso eliminado",
+                "Se ha eliminado un método de acceso",
+                &[&format!("Ya no puedes iniciar sesión con {provider}.")],
+                None,
+            ),
             Self::NewSignIn { network } => notice(
                 "Nuevo inicio de sesión en tu cuenta",
                 "Inicio de sesión desde una red desconocida",
@@ -233,6 +280,9 @@ mod tests {
             Email::PasskeyAdded,
             Email::PasskeyRemoved,
             Email::NewSignIn { network: "203.0.113.0/24".into() },
+            Email::MagicLink { link: "https://app.example.com/magic-link".into() },
+            Email::ProviderLinked { provider: "google".into() },
+            Email::ProviderUnlinked { provider: "google".into() },
         ];
         for email in emails {
             let (en, es) = (email.notice("en"), email.notice("es"));

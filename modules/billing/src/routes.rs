@@ -17,12 +17,13 @@ use crate::{
     sync::StoredEvent,
 };
 
+#[utoipa::path(get, path = "/billing/plans", tag = "billing", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn plans(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let catalog = &service(&state)?.catalog;
     Ok(Json(json!({ "free": catalog.free, "plans": catalog.plans })))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct SubscriptionView {
     id: String,
     status: String,
@@ -34,13 +35,14 @@ pub(crate) struct SubscriptionView {
     scheduled_change_at: Option<OffsetDateTime>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Overview {
     entitlements: Entitlements,
     subscriptions: Vec<SubscriptionView>,
     checkout: Value,
 }
 
+#[utoipa::path(get, path = "/orgs/{org_id}/billing", tag = "billing", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = Overview), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn overview(
     State(state): State<AppState>,
     member: Member,
@@ -69,6 +71,7 @@ pub(crate) async fn overview(
     }))
 }
 
+#[utoipa::path(post, path = "/orgs/{org_id}/billing/portal", tag = "billing", params(("org_id" = uuid::Uuid, Path)), responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn portal(State(state): State<AppState>, member: Member) -> Result<Json<Value>, AppError> {
     member.require(BILLING_MANAGE)?;
     member.user()?;
@@ -97,6 +100,7 @@ pub(crate) async fn portal(State(state): State<AppState>, member: Member) -> Res
     })))
 }
 
+#[utoipa::path(post, path = "/webhooks/paddle", tag = "billing", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn webhook(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -33,7 +33,7 @@ pub struct Catalog {
     by_price: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Entitlements {
     pub plans: BTreeSet<String>,
     pub features: BTreeSet<String>,

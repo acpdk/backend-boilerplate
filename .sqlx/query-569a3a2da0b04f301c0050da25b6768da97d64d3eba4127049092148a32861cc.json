@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO identity.tokens (token_hash, user_id, purpose, binding, expires_at)\n             VALUES ($1, $2, 'magic_link', $3, now() + make_interval(secs => $4))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "569a3a2da0b04f301c0050da25b6768da97d64d3eba4127049092148a32861cc"
+}

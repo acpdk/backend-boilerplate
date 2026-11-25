@@ -69,6 +69,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
     headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default()
 }
 
+#[utoipa::path(post, path = "/webhooks/resend", tag = "mail", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn receive(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (EXISTS (SELECT 1 FROM identity.passwords WHERE user_id = $1)\n              OR EXISTS (SELECT 1 FROM identity.passkeys WHERE user_id = $1)\n              OR EXISTS (SELECT 1 FROM identity.oauth_accounts WHERE user_id = $1 AND provider <> $2)) AS \"others!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "others!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "06ab72b46d68cbb86bee60d372cc61ad670e11a11244ed8095ea0806309b6b41"
+}

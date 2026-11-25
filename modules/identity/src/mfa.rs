@@ -43,6 +43,7 @@ fn normalize_code(code: &str) -> String {
     if compact.len() == 10 { format!("{}-{}", &compact[..5], &compact[5..]) } else { compact }
 }
 
+#[utoipa::path(post, path = "/auth/totp", tag = "identity", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn setup(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -69,7 +70,7 @@ pub(crate) async fn setup(
     Ok(Json(json!({ "otpauth_url": url, "secret": secret.to_base32() })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CodeInput {
     code: String,
@@ -111,6 +112,7 @@ async fn check_totp(state: &AppState, user_id: Uuid, code: &str, confirmed: bool
     Ok(())
 }
 
+#[utoipa::path(post, path = "/auth/totp/confirm", tag = "identity", request_body = CodeInput, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn confirm(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -137,6 +139,7 @@ pub(crate) async fn confirm(
     Ok(session_response(&token, service, json!({ "recovery_codes": codes })))
 }
 
+#[utoipa::path(delete, path = "/auth/totp", tag = "identity", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn disable(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
@@ -152,6 +155,7 @@ pub(crate) async fn disable(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(post, path = "/auth/mfa/totp", tag = "identity", request_body = CodeInput, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn verify_totp(
     State(state): State<AppState>,
     Session(session): Session,
@@ -164,6 +168,7 @@ pub(crate) async fn verify_totp(
     Ok(session_response(&token, service, json!({ "mfa_required": false })))
 }
 
+#[utoipa::path(post, path = "/auth/mfa/recovery", tag = "identity", request_body = CodeInput, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn verify_recovery(
     State(state): State<AppState>,
     Session(session): Session,

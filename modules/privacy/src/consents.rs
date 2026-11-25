@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{Service, service};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct ConsentState {
     purpose: String,
     granted: bool,
@@ -88,6 +88,7 @@ async fn honour_gpc(conn: &mut PgConnection, user_id: Uuid, service: &Service) -
     Ok(())
 }
 
+#[utoipa::path(get, path = "/privacy/consents", tag = "privacy", responses((status = 200, body = Vec<ConsentState>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,
@@ -103,7 +104,7 @@ pub(crate) async fn list(
     Ok(Json(states))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Update {
     purpose: String,
@@ -111,6 +112,7 @@ pub(crate) struct Update {
     policy_version: String,
 }
 
+#[utoipa::path(put, path = "/privacy/consents", tag = "privacy", request_body = Update, responses((status = 200, body = Vec<ConsentState>), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn update(
     State(state): State<AppState>,
     Authenticated(session): Authenticated,

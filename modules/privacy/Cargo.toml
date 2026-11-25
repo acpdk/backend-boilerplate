@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+utoipa.workspace = true
+utoipa-axum.workspace = true
 kernel.workspace = true
 identity.workspace = true
 tenancy.workspace = true

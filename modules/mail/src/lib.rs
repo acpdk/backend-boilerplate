@@ -5,12 +5,12 @@ mod webhook;
 
 use std::{sync::Arc, time::Duration};
 
-use axum::{Router, routing::post};
 use kernel::{
     AppError, AppState, ConfigError, Env, JobSpec, Module, Outbound, Secret, Services, StartupError, Trigger,
     mail::MailerService,
 };
 use sqlx::migrate::Migrator;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub use suppression::is_suppressed;
 
@@ -59,8 +59,8 @@ impl Module for Mail {
         &MIGRATIONS
     }
 
-    fn routes(&self) -> Router<AppState> {
-        Router::new().route("/webhooks/resend", post(webhook::receive))
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::new().routes(routes!(webhook::receive))
     }
 
     fn personal_data(&self) -> Option<Arc<dyn kernel::privacy::PersonalData>> {

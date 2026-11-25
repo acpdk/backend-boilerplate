@@ -34,7 +34,8 @@ CREATE INDEX sessions_expiry ON identity.sessions (expires_at);
 CREATE TABLE identity.tokens (
     token_hash bytea PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES identity.users ON DELETE CASCADE,
-    purpose text NOT NULL CHECK (purpose IN ('verify_email', 'reset_password')),
+    purpose text NOT NULL CHECK (purpose IN ('verify_email', 'reset_password', 'magic_link')),
+    binding bytea,
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX tokens_user ON identity.tokens (user_id, purpose);
@@ -66,9 +67,18 @@ CREATE INDEX passkeys_user ON identity.passkeys (user_id);
 CREATE TABLE identity.ceremonies (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid REFERENCES identity.users ON DELETE CASCADE,
-    kind text NOT NULL CHECK (kind IN ('register', 'login')),
+    kind text NOT NULL CHECK (kind IN ('register', 'login', 'oidc')),
     state jsonb NOT NULL,
     expires_at timestamptz NOT NULL
 );
+
+CREATE TABLE identity.oauth_accounts (
+    provider text NOT NULL,
+    subject text NOT NULL,
+    user_id uuid NOT NULL REFERENCES identity.users ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (provider, subject)
+);
+CREATE INDEX oauth_accounts_user ON identity.oauth_accounts (user_id);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA identity TO app;

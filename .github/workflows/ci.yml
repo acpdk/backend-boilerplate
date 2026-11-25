@@ -51,6 +51,9 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p server -- migrate
       - run: cargo sqlx prepare --workspace --check
+      - run: cargo run --locked -p server -- openapi > "$RUNNER_TEMP/openapi.json"
+      - run: diff -u openapi.json "$RUNNER_TEMP/openapi.json"
+      - run: npx --yes openapi-typescript@7.13.0 openapi.json -o "$RUNNER_TEMP/api.d.ts"
 
   supply-chain:
     runs-on: ubuntu-24.04

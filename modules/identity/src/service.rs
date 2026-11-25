@@ -1,13 +1,41 @@
 use std::{sync::Arc, time::Duration};
 
-use kernel::{AppError, AppState, Env, Outbound, RateLimiter, StartupError};
+use std::net::IpAddr;
+
+use axum::http::{HeaderMap, Method};
+use kernel::{AppError, AppState, Env, Outbound, RateLimiter, Secret, StartupError};
 use moka::sync::Cache;
+use serde_json::{Value, json};
 use url::Url;
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
-use crate::{password::Hasher, session::SessionUser};
+use crate::{oidc::Provider, password::Hasher, session::SessionUser};
 
 const HIBP_HOST: &str = "api.pwnedpasswords.com";
+const TURNSTILE_HOST: &str = "challenges.cloudflare.com";
+
+#[derive(Debug)]
+pub(crate) struct Turnstile {
+    secret: Secret,
+    outbound: Outbound,
+}
+
+impl Turnstile {
+    async fn verify(&self, token: &str, ip: IpAddr) -> bool {
+        let body = json!({ "secret": self.secret.expose(), "response": token, "remoteip": ip.to_string() });
+        let url = format!("https://{TURNSTILE_HOST}/turnstile/v0/siteverify");
+        let Ok(request) = self.outbound.request(Method::POST, &url) else {
+            return false;
+        };
+        match request.json(&body).send().await {
+            Ok(response) => response.json::<Value>().await.is_ok_and(|value| value["success"] == true),
+            Err(error) => {
+                tracing::warn!(%error, "turnstile verification unavailable");
+                false
+            }
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Service {
@@ -23,6 +51,8 @@ pub(crate) struct Service {
     pub login_limit: RateLimiter,
     pub account_failures: RateLimiter,
     pub mfa_attempts: RateLimiter,
+    pub turnstile: Option<Turnstile>,
+    pub providers: Vec<Provider>,
 }
 
 impl Service {
@@ -66,7 +96,37 @@ impl Service {
             login_limit: RateLimiter::new(30, minutes(5)),
             account_failures: RateLimiter::new(10, minutes(15)),
             mfa_attempts: RateLimiter::new(5, minutes(5)),
+            turnstile: env
+                .secret("IDENTITY_TURNSTILE_SECRET")?
+                .map(|secret| Outbound::new(&[TURNSTILE_HOST]).map(|outbound| Turnstile { secret, outbound }))
+                .transpose()?,
+            providers: Provider::all_from_env(env)?,
         })
+    }
+
+    pub async fn guard(
+        &self,
+        limiter: &RateLimiter,
+        key: &str,
+        headers: &HeaderMap,
+        ip: IpAddr,
+    ) -> Result<(), AppError> {
+        let count = limiter.record(key);
+        if count > limiter.limit() {
+            return Err(AppError::RateLimited { retry_after_secs: 60 });
+        }
+        let Some(turnstile) = self.turnstile.as_ref().filter(|_| count > limiter.limit() / 2) else {
+            return Ok(());
+        };
+        let token = headers.get("x-turnstile-token").and_then(|value| value.to_str().ok());
+        match token {
+            Some(token) if turnstile.verify(token, ip).await => Ok(()),
+            _ => Err(AppError::ChallengeRequired),
+        }
+    }
+
+    pub fn provider(&self, name: &str) -> Result<&Provider, AppError> {
+        self.providers.iter().find(|provider| provider.name == name).ok_or(AppError::NotFound)
     }
 
     pub fn page(&self, path: &str) -> String {
