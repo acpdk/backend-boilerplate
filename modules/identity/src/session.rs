@@ -1,4 +1,4 @@
-use std::{net::IpAddr, time::Duration};
+use std::net::IpAddr;
 
 use axum::{
     Json,
@@ -17,7 +17,10 @@ use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::service::{Service, service};
+use crate::{
+    cookies,
+    service::{Service, service},
+};
 
 const COOKIE: &str = "__Host-session";
 const STEP_UP_WINDOW: time::Duration = time::Duration::minutes(10);
@@ -132,24 +135,15 @@ pub(crate) async fn revoke_all(
     Ok(())
 }
 
-pub(crate) fn set_cookie(token: &str, service: &Service) -> [(header::HeaderName, HeaderValue); 1] {
-    cookie(token, service.session_absolute)
-}
-
-fn cookie(token: &str, max_age: Duration) -> [(header::HeaderName, HeaderValue); 1] {
-    let value =
-        format!("{COOKIE}={token}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax", max_age.as_secs());
-    [(header::SET_COOKIE, HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("")))]
+pub(crate) fn set_cookie(
+    token: &str,
+    service: &Service,
+) -> axum::response::AppendHeaders<[(header::HeaderName, HeaderValue); 1]> {
+    cookies::set(COOKIE, token, service.session_absolute.as_secs())
 }
 
 fn token_from(parts: &Parts) -> Option<&str> {
-    parts
-        .headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+    cookies::get(&parts.headers, COOKIE)
 }
 
 async fn resolve(state: &AppState, token: &str) -> Result<Option<SessionUser>, AppError> {
@@ -241,7 +235,7 @@ pub(crate) async fn logout(
     .await?;
     tx.commit().await?;
     service(&state)?.sessions.invalidate(&session.token_hash);
-    Ok((StatusCode::NO_CONTENT, cookie("", Duration::ZERO)).into_response())
+    Ok((StatusCode::NO_CONTENT, cookies::set(COOKIE, "", 0)).into_response())
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

@@ -19,12 +19,16 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    cookies,
     emails::Email,
     password::{check_policy, reject_breached},
     profile,
     service::{Service, service},
     session::{self, Authenticated, RecentAuth, set_cookie},
 };
+
+const SIGNUP_COOKIE: &str = "__Host-signup";
+const SIGNUP_MAX_AGE: u64 = 86_400;
 
 const VERIFY_EMAIL: &str = "verify_email";
 const RESET_PASSWORD: &str = "reset_password";
@@ -62,6 +66,7 @@ async fn issue_token(
     conn: &mut PgConnection,
     user_id: Uuid,
     purpose: &str,
+    binding: Option<&str>,
     ttl_secs: f64,
 ) -> Result<String, AppError> {
     sqlx::query!("DELETE FROM identity.tokens WHERE user_id = $1 AND purpose = $2", user_id, purpose)
@@ -69,11 +74,12 @@ async fn issue_token(
         .await?;
     let token = token::random_token();
     sqlx::query!(
-        "INSERT INTO identity.tokens (token_hash, user_id, purpose, expires_at)
-         VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
+        "INSERT INTO identity.tokens (token_hash, user_id, purpose, binding, expires_at)
+         VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
         token::hash_token(&token),
         user_id,
         purpose,
+        binding.map(token::hash_token),
         ttl_secs
     )
     .execute(conn)
@@ -169,16 +175,18 @@ pub(crate) async fn signup(
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(input): Json<Signup>,
-) -> Result<StatusCode, AppError> {
+) -> Result<Response, AppError> {
     let locale = locale(input.locale.as_deref(), &headers);
     let service = service(&state)?;
-    service.guard(&service.signup_limit, &ip.to_string(), &headers, ip).await?;
+    service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let name = clean_name(&input.name)?;
     check_policy(&input.password, &email, false, &service.product)?;
     reject_breached(service.breach_check.as_ref(), &input.password).await?;
     let hash = service.hasher.hash(input.password).await?;
     let new_id = Uuid::now_v7();
+    let binding = token::random_token();
+    let notify = service.mail_allowed(&email);
     let sealed = profile::seal(&state, new_id, &email, &name).await?;
     let mut tx = state.db.begin().await?;
     let created = sqlx::query_scalar!(
@@ -196,9 +204,11 @@ pub(crate) async fn signup(
         sqlx::query!("INSERT INTO identity.passwords (user_id, hash) VALUES ($1, $2)", user_id, hash)
             .execute(&mut *tx)
             .await?;
-        let token = issue_token(&mut tx, user_id, VERIFY_EMAIL, VERIFY_TTL_SECS).await?;
-        let link = service.link("verify-email", &token);
-        send(&state, &mut tx, &email, locale, &Email::ConfirmAddress { link }).await?;
+        if notify {
+            let token = issue_token(&mut tx, user_id, VERIFY_EMAIL, Some(&binding), VERIFY_TTL_SECS).await?;
+            let link = service.link("verify-email", &token);
+            send(&state, &mut tx, &email, locale, &Email::ConfirmAddress { link }).await?;
+        }
         state.jobs.publish(&mut tx, &UserRegistered { user_id }).await?;
         audit::record(
             &mut tx,
@@ -207,11 +217,13 @@ pub(crate) async fn signup(
         .await?;
     } else {
         state.vault()?.shred(new_id).await?;
-        let link = service.page("reset-password");
-        send(&state, &mut tx, &email, locale, &Email::SignupAttempt { link }).await?;
+        if notify {
+            let link = service.page("reset-password");
+            send(&state, &mut tx, &email, locale, &Email::SignupAttempt { link }).await?;
+        }
     }
     tx.commit().await?;
-    Ok(StatusCode::ACCEPTED)
+    Ok((StatusCode::ACCEPTED, cookies::set(SIGNUP_COOKIE, &binding, SIGNUP_MAX_AGE)).into_response())
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -228,18 +240,34 @@ pub(crate) async fn verify_email(
     Json(input): Json<TokenInput>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
+    let binding = cookies::get(&headers, SIGNUP_COOKIE).map(token::hash_token);
     let mut tx = state.db.begin().await?;
-    let user_id = consume_token(&mut tx, &input.token, VERIFY_EMAIL).await?;
+    let claimed = sqlx::query!(
+        r#"DELETE FROM identity.tokens WHERE token_hash = $1 AND purpose = $2 AND expires_at > now()
+           RETURNING user_id, coalesce(binding = $3, false) AS "bound!""#,
+        token::hash_token(&input.token),
+        VERIFY_EMAIL,
+        binding
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Invalid("invalid or expired token".into()))?;
+    let user_id = claimed.user_id;
     sqlx::query!(
         "UPDATE identity.users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
         user_id
     )
     .execute(&mut *tx)
     .await?;
+    if !claimed.bound {
+        sqlx::query!("DELETE FROM identity.passwords WHERE user_id = $1", user_id).execute(&mut *tx).await?;
+        session::revoke_all(&mut tx, service, user_id, None).await?;
+    }
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, "email_link").await?;
     tx.commit().await?;
-    Ok((set_cookie(&token, service), Json(json!({ "mfa_required": false }))).into_response())
+    let body = Json(json!({ "mfa_required": false, "password_required": !claimed.bound }));
+    Ok((set_cookie(&token, service), cookies::set(SIGNUP_COOKIE, "", 0), body).into_response())
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -257,10 +285,14 @@ pub(crate) async fn login(
     Json(input): Json<Credentials>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.guard(&service.login_limit, &ip.0.to_string(), &headers, ip.0).await?;
+    service.guard(&service.login_limit, &ip.bucket(), &headers, ip.0).await?;
     let email = normalize_email(&input.email).unwrap_or_default();
-    if service.account_failures.exceeded(&email) {
+    let local = format!("{email}|{}", ip.bucket());
+    if service.login_failures.exceeded(&local) {
         return Err(AppError::RateLimited { retry_after_secs: 900 });
+    }
+    if service.account_failures.exceeded(&email) {
+        service.challenge(&headers, ip.0).await?;
     }
     let account = sqlx::query!(
         r#"SELECT u.id, u.locale, u.email_verified_at IS NOT NULL AS "verified!", p.hash AS "hash?",
@@ -286,8 +318,9 @@ pub(crate) async fn login(
                 };
                 audit::record(&mut conn, entry).await?;
             }
-            let failures = &service.account_failures;
-            if let Some(locked) = other.filter(|_| failures.record(&email) == failures.limit()) {
+            let _ = service.login_failures.record(&local);
+            let total = service.account_failures.record(&email);
+            if let Some(locked) = other.filter(|_| total == service.account_failures.limit()) {
                 let mut conn = state.db.acquire().await?;
                 let link = service.page("reset-password");
                 send(&state, &mut conn, &email, &locked.locale, &Email::AccountLocked { link }).await?;
@@ -295,14 +328,19 @@ pub(crate) async fn login(
             return Err(AppError::Unauthenticated);
         }
     };
-    service.account_failures.reset(&email);
+    service.login_failures.reset(&local);
     let mut tx = state.db.begin().await?;
     if !account.verified {
-        let token = issue_token(&mut tx, account.id, VERIFY_EMAIL, VERIFY_TTL_SECS).await?;
-        let link = service.link("verify-email", &token);
-        send(&state, &mut tx, &email, &account.locale, &Email::ConfirmAddress { link }).await?;
+        let binding = token::random_token();
+        if service.mail_allowed(&email) {
+            let token =
+                issue_token(&mut tx, account.id, VERIFY_EMAIL, Some(&binding), VERIFY_TTL_SECS).await?;
+            let link = service.link("verify-email", &token);
+            send(&state, &mut tx, &email, &account.locale, &Email::ConfirmAddress { link }).await?;
+        }
         tx.commit().await?;
-        return Err(AppError::Conflict("email address not verified".into()));
+        let cookie = cookies::set(SIGNUP_COOKIE, &binding, SIGNUP_MAX_AGE);
+        return Ok((cookie, AppError::Conflict("email address not verified".into())).into_response());
     }
     if verification.outdated {
         let hash = service.hasher.hash(input.password).await?;
@@ -355,7 +393,7 @@ pub(crate) async fn forgot_password(
     Json(input): Json<EmailInput>,
 ) -> Result<StatusCode, AppError> {
     let service = service(&state)?;
-    service.guard(&service.signup_limit, &ip.to_string(), &headers, ip).await?;
+    service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let mut tx = state.db.begin().await?;
     if let Some(user) = sqlx::query!(
@@ -364,8 +402,9 @@ pub(crate) async fn forgot_password(
     )
     .fetch_optional(&mut *tx)
     .await?
+    .filter(|_| service.mail_allowed(&email))
     {
-        let token = issue_token(&mut tx, user.id, RESET_PASSWORD, RESET_TTL_SECS).await?;
+        let token = issue_token(&mut tx, user.id, RESET_PASSWORD, None, RESET_TTL_SECS).await?;
         let link = service.link("reset-password", &token);
         send(&state, &mut tx, &email, &user.locale, &Email::ResetPassword { link }).await?;
     }

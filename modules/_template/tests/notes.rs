@@ -18,12 +18,20 @@ const ENV: &[(&str, &str)] = &[
 
 async fn register(app: &TestApp, email: &str) -> String {
     let signup = json!({ "email": email, "password": "quiet violet harbor lamp" });
-    app.request(Method::POST, "/api/v1/auth/signup", Some(signup), None).await;
+    let binding =
+        app.request(Method::POST, "/api/v1/auth/signup", Some(signup), None).await.cookie("__Host-signup");
     app.run_jobs().await;
     let text = app.outbox.last_to(email).unwrap().text;
     let token = text[text.find("#token=").unwrap() + 7..].split_whitespace().next().unwrap().to_owned();
-    let verified =
-        app.request(Method::POST, "/api/v1/auth/verify-email", Some(json!({ "token": token })), None).await;
+    let verified = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/verify-email",
+            Some(json!({ "token": token })),
+            binding.map(|value| format!("__Host-signup={value}")),
+            &[],
+        )
+        .await;
     app.run_jobs().await;
     verified.cookie("__Host-session").unwrap()
 }

@@ -49,6 +49,8 @@ pub(crate) struct Service {
     pub sessions: Cache<Vec<u8>, SessionUser>,
     pub signup_limit: RateLimiter,
     pub login_limit: RateLimiter,
+    pub login_failures: RateLimiter,
+    pub mail_limit: RateLimiter,
     pub account_failures: RateLimiter,
     pub mfa_attempts: RateLimiter,
     pub turnstile: Option<Turnstile>,
@@ -94,7 +96,9 @@ impl Service {
                 .build(),
             signup_limit: RateLimiter::new(10, minutes(60)),
             login_limit: RateLimiter::new(30, minutes(5)),
-            account_failures: RateLimiter::new(10, minutes(15)),
+            login_failures: RateLimiter::new(10, minutes(15)),
+            mail_limit: RateLimiter::new(5, minutes(60)),
+            account_failures: RateLimiter::new(50, minutes(15)),
             mfa_attempts: RateLimiter::new(5, minutes(5)),
             turnstile: env
                 .secret("IDENTITY_TURNSTILE_SECRET")?
@@ -115,8 +119,19 @@ impl Service {
         if count > limiter.limit() {
             return Err(AppError::RateLimited { retry_after_secs: 60 });
         }
-        let Some(turnstile) = self.turnstile.as_ref().filter(|_| count > limiter.limit() / 2) else {
-            return Ok(());
+        if self.turnstile.is_some() && count > limiter.limit() / 2 {
+            return self.challenge(headers, ip).await;
+        }
+        Ok(())
+    }
+
+    pub fn mail_allowed(&self, email: &str) -> bool {
+        self.mail_limit.record(email) <= self.mail_limit.limit()
+    }
+
+    pub async fn challenge(&self, headers: &HeaderMap, ip: IpAddr) -> Result<(), AppError> {
+        let Some(turnstile) = &self.turnstile else {
+            return Err(AppError::RateLimited { retry_after_secs: 900 });
         };
         let token = headers.get("x-turnstile-token").and_then(|value| value.to_str().ok());
         match token {

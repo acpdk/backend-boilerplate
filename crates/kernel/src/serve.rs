@@ -73,12 +73,21 @@ pub async fn serve(config: Config, env: &Env, modules: &[Box<dyn Module>]) -> Re
     tracing::info!(addr = %state.config.http_addr, "listening");
     let http_server = axum::serve(listener, app).with_graceful_shutdown(wait(stopped.clone())).into_future();
 
-    let worker = tokio::spawn(jobs::run_worker(state, stopped));
-    let servers = tokio::spawn(async move { tokio::try_join!(http_server, metrics_server) });
+    let mut worker = tokio::spawn(jobs::run_worker(state, stopped));
+    let mut servers = tokio::spawn(async move { tokio::try_join!(http_server, metrics_server) });
 
-    terminated().await;
-    tracing::info!("shutting down");
+    let failure = tokio::select! {
+        () = terminated() => None,
+        result = &mut worker => Some(format!("job worker stopped: {result:?}")),
+        result = &mut servers => Some(format!("server stopped: {result:?}")),
+    };
     let _ = stop.send(true);
+    if let Some(reason) = failure {
+        worker.abort();
+        servers.abort();
+        return Err(StartupError::Stopped(reason));
+    }
+    tracing::info!("shutting down");
     match timeout(SHUTDOWN_GRACE, async { (servers.await, worker.await) }).await {
         Ok((Ok(Err(error)), _)) => return Err(error.into()),
         Ok((_, Ok(Err(error)))) => return Err(error.into()),

@@ -71,6 +71,19 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     }
 }
 
+impl ClientIp {
+    #[must_use]
+    pub fn bucket(self) -> String {
+        match self.0 {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => {
+                let [a, b, c, d, ..] = v6.segments();
+                format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gpc(pub bool);
 
@@ -255,6 +268,7 @@ mod tests {
             proptest::prop_assert!(v4.ends_with(".0/24"));
             let v6 = ip_prefix(IpAddr::from(segments));
             proptest::prop_assert!(v6.ends_with("::/48"));
+            proptest::prop_assert!(ClientIp(IpAddr::from(segments)).bucket().ends_with("::/64"));
         }
     }
 

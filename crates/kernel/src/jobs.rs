@@ -177,7 +177,7 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
     let slots = Arc::new(Semaphore::new(state.config.job_concurrency));
     let mut tasks = JoinSet::new();
     while !*shutdown.borrow() {
-        let claimed = match claim(&state.db, slots.available_permits()).await {
+        let claimed = match claim(&state, slots.available_permits()).await {
             Ok(claimed) => claimed,
             Err(error) => {
                 tracing::warn!(%error, "job claim failed");
@@ -210,15 +210,17 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
     Ok(())
 }
 
-async fn claim(db: &PgPool, limit: usize) -> Result<Vec<Claimed>, sqlx::Error> {
+async fn claim(state: &AppState, limit: usize) -> Result<Vec<Claimed>, sqlx::Error> {
     if limit == 0 {
         return Ok(Vec::new());
     }
+    let names: Vec<&str> = state.jobs.0.specs.keys().copied().collect();
     sqlx::query_as!(
         Claimed,
         "WITH due AS (
             SELECT id FROM kernel.jobs
-            WHERE (state = 'pending' AND run_at <= now()) OR (state = 'running' AND locked_until < now())
+            WHERE ((state = 'pending' AND run_at <= now()) OR (state = 'running' AND locked_until < now()))
+              AND name = ANY($3)
             ORDER BY run_at
             LIMIT $1
             FOR UPDATE SKIP LOCKED
@@ -228,16 +230,17 @@ async fn claim(db: &PgPool, limit: usize) -> Result<Vec<Claimed>, sqlx::Error> {
         FROM due WHERE job.id = due.id
         RETURNING job.id, job.name, job.payload, job.attempts, job.max_attempts",
         i64::try_from(limit).unwrap_or(i64::MAX),
-        LEASE.as_secs_f64()
+        LEASE.as_secs_f64(),
+        &names as &[&str]
     )
-    .fetch_all(db)
+    .fetch_all(&state.db)
     .await
 }
 
 pub async fn run_due_jobs(state: &AppState) -> Result<usize, sqlx::Error> {
     let mut total = 0;
     loop {
-        let claimed = claim(&state.db, 32).await?;
+        let claimed = claim(state, 32).await?;
         if claimed.is_empty() {
             return Ok(total);
         }
@@ -288,7 +291,7 @@ fn next_state(
     outcome: Result<(), String>,
 ) -> NextState {
     let error = outcome.err().map(|mut message| {
-        message.truncate(MAX_ERROR_LEN);
+        message.truncate(message.floor_char_boundary(MAX_ERROR_LEN));
         message
     });
     match (trigger, error) {
@@ -365,6 +368,14 @@ mod tests {
         assert_eq!(next.state, "pending");
         assert!(next.reset_attempts);
         assert!((next.delay_secs - 60.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn truncates_multibyte_errors_on_char_boundaries() {
+        let next = next_state(Some(Trigger::Manual), 1, 10, Err("é".repeat(800)));
+        assert!(
+            next.error.is_some_and(|error| error.len() <= MAX_ERROR_LEN && error.chars().all(|c| c == 'é'))
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -19,11 +19,12 @@ use uuid::Uuid;
 
 use crate::{
     UserRegistered,
-    account::{alert, session_response, signed_in},
+    account::{alert, signed_in},
+    cookies,
     emails::Email,
     profile,
     service::service,
-    session::{self, Authenticated, RecentAuth},
+    session::{self, Authenticated, RecentAuth, set_cookie},
 };
 
 const COOKIE: &str = "__Host-oidc";
@@ -153,20 +154,6 @@ struct CeremonyState {
     binding: Vec<u8>,
 }
 
-fn cookie(value: &str, max_age: u64) -> [(header::HeaderName, HeaderValue); 1] {
-    let cookie = format!("{COOKIE}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Lax");
-    [(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static("")))]
-}
-
-fn binding_from(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('=').map(str::to_owned))
-}
-
 #[utoipa::path(get, path = "/auth/providers", tag = "identity", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn providers(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let names: Vec<&str> = service(&state)?.providers.iter().map(|provider| provider.name.as_str()).collect();
@@ -181,7 +168,7 @@ pub(crate) async fn start(
     ip: ClientIp,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.guard(&service.login_limit, &ip.0.to_string(), &headers, ip.0).await?;
+    service.guard(&service.login_limit, &ip.bucket(), &headers, ip.0).await?;
     begin(&state, &name, None).await
 }
 
@@ -223,7 +210,7 @@ async fn begin(state: &AppState, name: &str, link_user: Option<Uuid>) -> Result<
         .append_pair("nonce", &ceremony.nonce)
         .append_pair("code_challenge", &pkce_challenge(&ceremony.verifier))
         .append_pair("code_challenge_method", "S256");
-    Ok((cookie(&binding, 600), Json(json!({ "url": url.as_str() }))).into_response())
+    Ok((cookies::set(COOKIE, &binding, 600), Json(json!({ "url": url.as_str() }))).into_response())
 }
 
 fn redirect_uri(origin: &str, provider: &str) -> String {
@@ -257,7 +244,8 @@ pub(crate) async fn finish(
     .await?
     .ok_or_else(invalid)?;
     let ceremony: CeremonyState = serde_json::from_value(row.state)?;
-    let bound = binding_from(&headers).is_some_and(|binding| token::hash_token(&binding) == ceremony.binding);
+    let bound =
+        cookies::get(&headers, COOKIE).is_some_and(|binding| token::hash_token(binding) == ceremony.binding);
     if !bound || ceremony.provider != provider.name {
         return Err(AppError::Unauthenticated);
     }
@@ -287,9 +275,8 @@ pub(crate) async fn finish(
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, &format!("oidc:{}", provider.name)).await?;
     tx.commit().await?;
-    let mut response = session_response(&token, service, json!({ "mfa_required": false }));
-    response.headers_mut().append(header::SET_COOKIE, cookie("", 0)[0].1.clone());
-    Ok(response)
+    Ok((set_cookie(&token, service), cookies::set(COOKIE, "", 0), Json(json!({ "mfa_required": false })))
+        .into_response())
 }
 
 pub(crate) async fn resolve(

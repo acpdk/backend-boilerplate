@@ -178,10 +178,10 @@ pub(crate) async fn remove(
 #[utoipa::path(post, path = "/auth/passkeys/login/start", tag = "identity", responses((status = 200, body = serde_json::Value), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn login_start(
     State(state): State<AppState>,
-    ClientIp(ip): ClientIp,
+    ip: ClientIp,
 ) -> Result<Json<Value>, AppError> {
     let service = service(&state)?;
-    service.login_limit.hit(&ip.to_string())?;
+    service.login_limit.hit(&ip.bucket())?;
     let (options, authentication) =
         service.webauthn.start_discoverable_authentication().map_err(AppError::internal)?;
     let ceremony_id = start_ceremony(&state, None, "login", &authentication).await?;

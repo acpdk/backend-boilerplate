@@ -37,9 +37,15 @@ async fn register(app: &TestApp, email: &str) -> String {
         post(app, "/auth/signup", json!({ "email": email, "password": PASSWORD, "name": "Ada" }), None).await;
     assert_eq!(response.status, StatusCode::ACCEPTED);
     app.run_jobs().await;
-    let response = post(app, "/auth/verify-email", json!({ "token": link_token(app, email) }), None).await;
+    let response = verify(app, email, response.cookie("__Host-signup")).await;
     assert_eq!(response.status, StatusCode::OK);
     response.cookie("__Host-session").unwrap()
+}
+
+async fn verify(app: &TestApp, email: &str, binding: Option<String>) -> TestResponse {
+    let token = json!({ "token": link_token(app, email) });
+    let cookie = binding.map(|value| format!("__Host-signup={value}"));
+    app.send(Method::POST, "/api/v1/auth/verify-email", Some(token), cookie, &[]).await
 }
 
 async fn login(app: &TestApp, email: &str, password: &str) -> TestResponse {
@@ -77,6 +83,17 @@ async fn signup_does_not_reveal_existing_accounts(db: PgPool) {
     assert!(again.cookie("__Host-session").is_none());
     app.run_jobs().await;
     assert_eq!(app.outbox.last_to("ada@example.com").unwrap().subject, "Sign-up attempt");
+}
+
+#[sqlx::test(migrations = false)]
+async fn verifying_from_another_browser_drops_the_signup_password(db: PgPool) {
+    let app = app(db).await;
+    post(&app, "/auth/signup", json!({ "email": "ada@example.com", "password": PASSWORD }), None).await;
+    app.run_jobs().await;
+    let response = verify(&app, "ada@example.com", None).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body["password_required"], true);
+    assert_eq!(login(&app, "ada@example.com", PASSWORD).await.status, StatusCode::UNAUTHORIZED);
 }
 
 #[sqlx::test(migrations = false)]
@@ -134,18 +151,35 @@ async fn login_requires_valid_credentials_and_verified_email(db: PgPool) {
     assert_eq!(login(&app, "new@example.com", PASSWORD).await.status, StatusCode::CONFLICT);
 }
 
+async fn login_from(app: &TestApp, email: &str, password: &str, ip: &str) -> StatusCode {
+    let credentials = json!({ "email": email, "password": password });
+    app.send(Method::POST, "/api/v1/auth/login", Some(credentials), None, &[("cf-connecting-ip", ip)])
+        .await
+        .status
+}
+
 #[sqlx::test(migrations = false)]
-async fn locks_account_after_repeated_failures(db: PgPool) {
+async fn locks_failed_sign_ins_per_network_without_locking_the_owner_out(db: PgPool) {
     let app = app(db).await;
     register(&app, "ada@example.com").await;
-    for _ in 0..10 {
-        login(&app, "ada@example.com", "wrong password here!").await;
+    for email in ["ada@example.com", "nobody@example.com"] {
+        for _ in 0..10 {
+            login_from(&app, email, "wrong password here!", "198.51.100.1").await;
+        }
+        assert_eq!(login_from(&app, email, PASSWORD, "198.51.100.1").await, StatusCode::TOO_MANY_REQUESTS);
     }
-    assert_eq!(login(&app, "ada@example.com", PASSWORD).await.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(login_from(&app, "ada@example.com", PASSWORD, "198.51.100.2").await, StatusCode::OK);
+    for host in 0..50 {
+        login_from(&app, "ada@example.com", "wrong password here!", &format!("192.0.2.{host}")).await;
+    }
+    assert_eq!(
+        login_from(&app, "ada@example.com", PASSWORD, "198.51.100.3").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
     app.run_jobs().await;
-    let locked: Vec<_> =
-        app.outbox.messages().into_iter().filter(|m| m.subject == "Sign-in temporarily blocked").collect();
-    assert_eq!(locked.len(), 1);
+    let alerts: Vec<_> =
+        app.outbox.messages().into_iter().filter(|m| m.subject == "Many failed sign-in attempts").collect();
+    assert_eq!(alerts.len(), 1);
 }
 
 #[sqlx::test(migrations = false)]

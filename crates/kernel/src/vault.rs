@@ -106,21 +106,17 @@ impl Vault {
         if wrapped.is_none() && create {
             let fresh: [u8; 32] = rand::rng().random();
             let sealed = seal(&self.kek, &context, &fresh)?;
-            wrapped = Some(
-                sqlx::query_scalar!(
-                    "WITH inserted AS (
-                       INSERT INTO vault.data_keys (subject_id, wrapped_key) VALUES ($1, $2)
-                       ON CONFLICT DO NOTHING RETURNING wrapped_key
-                     )
-                     SELECT wrapped_key AS \"wrapped_key!\" FROM inserted
-                     UNION ALL SELECT wrapped_key FROM vault.data_keys WHERE subject_id = $1
-                     LIMIT 1",
-                    subject,
-                    sealed
-                )
-                .fetch_one(&self.db)
-                .await?,
-            );
+            sqlx::query!(
+                "INSERT INTO vault.data_keys (subject_id, wrapped_key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                subject,
+                sealed
+            )
+            .execute(&self.db)
+            .await?;
+            wrapped =
+                sqlx::query_scalar!("SELECT wrapped_key FROM vault.data_keys WHERE subject_id = $1", subject)
+                    .fetch_optional(&self.db)
+                    .await?;
         }
         let Some(wrapped) = wrapped else {
             return Ok(None);

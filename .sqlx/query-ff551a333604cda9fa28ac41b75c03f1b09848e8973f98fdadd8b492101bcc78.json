@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH due AS (\n            SELECT id FROM kernel.jobs\n            WHERE (state = 'pending' AND run_at <= now()) OR (state = 'running' AND locked_until < now())\n            ORDER BY run_at\n            LIMIT $1\n            FOR UPDATE SKIP LOCKED\n        )\n        UPDATE kernel.jobs AS job\n        SET state = 'running', attempts = job.attempts + 1, locked_until = now() + make_interval(secs => $2)\n        FROM due WHERE job.id = due.id\n        RETURNING job.id, job.name, job.payload, job.attempts, job.max_attempts",
+  "query": "WITH due AS (\n            SELECT id FROM kernel.jobs\n            WHERE ((state = 'pending' AND run_at <= now()) OR (state = 'running' AND locked_until < now()))\n              AND name = ANY($3)\n            ORDER BY run_at\n            LIMIT $1\n            FOR UPDATE SKIP LOCKED\n        )\n        UPDATE kernel.jobs AS job\n        SET state = 'running', attempts = job.attempts + 1, locked_until = now() + make_interval(secs => $2)\n        FROM due WHERE job.id = due.id\n        RETURNING job.id, job.name, job.payload, job.attempts, job.max_attempts",
   "describe": {
     "columns": [
       {
@@ -62,7 +62,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Float8"
+        "Float8",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -73,5 +74,5 @@
       false
     ]
   },
-  "hash": "31d60cabcaf224f4e98d73153077333dd20424364741fa8a3ba3680564e4e032"
+  "hash": "ff551a333604cda9fa28ac41b75c03f1b09848e8973f98fdadd8b492101bcc78"
 }

@@ -41,11 +41,18 @@ fn link_token(app: &TestApp, to: &str) -> String {
 
 async fn register(app: &TestApp, email: &str) -> String {
     let signup = json!({ "email": email, "password": PASSWORD, "name": "Ada" });
-    app.request(Method::POST, "/api/v1/auth/signup", Some(signup), None).await;
+    let binding =
+        app.request(Method::POST, "/api/v1/auth/signup", Some(signup), None).await.cookie("__Host-signup");
     app.run_jobs().await;
     let token = json!({ "token": link_token(app, email) });
     let session = app
-        .request(Method::POST, "/api/v1/auth/verify-email", Some(token), None)
+        .send(
+            Method::POST,
+            "/api/v1/auth/verify-email",
+            Some(token),
+            binding.map(|value| format!("__Host-signup={value}")),
+            &[],
+        )
         .await
         .cookie("__Host-session")
         .unwrap();

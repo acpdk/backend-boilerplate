@@ -71,10 +71,10 @@ impl Email {
                 None,
             ),
             Self::AccountLocked { link } => notice(
-                "Sign-in temporarily blocked",
-                "Too many failed sign-in attempts",
+                "Many failed sign-in attempts",
+                "Someone is trying to sign in to your account",
                 &[
-                    "Sign-in to your account is blocked for 15 minutes. If this was not you, reset your password.",
+                    "For the next 15 minutes, signing in needs an extra check. If this was not you, reset your password.",
                 ],
                 Some(("Reset password", link)),
             ),
@@ -183,10 +183,10 @@ impl Email {
                 None,
             ),
             Self::AccountLocked { link } => notice(
-                "Inicio de sesión bloqueado temporalmente",
-                "Demasiados intentos fallidos",
+                "Muchos intentos fallidos de inicio de sesión",
+                "Alguien intenta entrar en tu cuenta",
                 &[
-                    "El inicio de sesión en tu cuenta está bloqueado durante 15 minutos. Si no fuiste tú, restablece tu contraseña.",
+                    "Durante los próximos 15 minutos, iniciar sesión requiere una comprobación adicional. Si no fuiste tú, restablece tu contraseña.",
                 ],
                 Some(("Restablecer contraseña", link)),
             ),

@@ -168,6 +168,8 @@ pub enum StartupError {
     HttpClient(#[from] reqwest::Error),
     #[error("duplicate migration version {0}")]
     DuplicateMigration(i64),
+    #[error("{0}")]
+    Stopped(String),
     #[error("unknown command {0}")]
     UnknownCommand(String),
 }
