@@ -179,12 +179,16 @@ fn header_layer(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer
 }
 
 async fn readyz(State(state): State<AppState>) -> Result<StatusCode, AppError> {
-    sqlx::query!("SELECT 1 AS ready")
-        .fetch_one(&state.db)
-        .await
-        .map_err(|_| AppError::Unavailable { retry_after_secs: 1 })?;
-    if let Ok(vault) = state.vault() {
-        vault.ping().await.map_err(|_| AppError::Unavailable { retry_after_secs: 1 })?;
+    let database = async { sqlx::query!("SELECT 1 AS ready").fetch_one(&state.db).await.map(|_| ()) };
+    let vault = async {
+        match state.vault() {
+            Ok(vault) => vault.ping().await,
+            Err(_) => Ok(()),
+        }
+    };
+    let (database, vault) = tokio::join!(database, vault);
+    if database.is_err() || vault.is_err() {
+        return Err(AppError::Unavailable { retry_after_secs: 1 });
     }
     Ok(StatusCode::NO_CONTENT)
 }
