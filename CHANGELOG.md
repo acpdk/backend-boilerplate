@@ -37,6 +37,13 @@ Third audit:
 - Billing keeps the first Paddle customer of an organization, and reconcile continues past failing subscriptions.
 - SSH reaches the host only from a network that only cloudflared joins; stopping nftables no longer flushes Docker's rules.
 
+Fourth audit:
+- Rolling back to an older image works after a release added migrations (migrators ignore versions they do not know).
+- The cache broadcast sends on its listener connection and retries an unsent message, so a saturated pool no longer drops invalidations. The job worker backs off while the database is down instead of spinning.
+- Promoting, demoting or removing an owner requires a recent sign-in, like transfer and delete. The per-recipient invitation limit is per organization.
+- Password changes are rate limited before Argon2. A password reset revokes old confirmation links and clears the second-factor counters; confirmation links never touch credentials of an already verified account.
+- The bootstrap installs `docker-buildx`; PostgreSQL containers get 60 s to stop.
+
 Migration note: the `kernel_audit` init migration changed (users can read their own organization-scoped audit rows for exports). Recreate development databases.
 
 ## 0.1.0 - 2026-11-25

@@ -296,15 +296,20 @@ pub(crate) async fn verify_email(
     .ok_or_else(|| AppError::Invalid("invalid or expired token".into()))?;
     let user_id = claimed.user_id;
     revoke_tokens(&mut tx, user_id, VERIFY_EMAIL).await?;
-    sqlx::query!(
-        "UPDATE identity.users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
+    let first = sqlx::query_scalar!(
+        "UPDATE identity.users SET email_verified_at = now() WHERE id = $1 AND email_verified_at IS NULL RETURNING id",
         user_id
     )
-    .execute(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .is_some();
     if !claimed.bound {
-        sqlx::query!("DELETE FROM identity.passwords WHERE user_id = $1", user_id).execute(&mut *tx).await?;
-        session::revoke_all(&mut tx, service, user_id, None).await?;
+        if first {
+            sqlx::query!("DELETE FROM identity.passwords WHERE user_id = $1", user_id)
+                .execute(&mut *tx)
+                .await?;
+            session::revoke_all(&mut tx, service, user_id, None).await?;
+        }
         tx.commit().await?;
         let body = Json(json!({ "login_required": true }));
         return Ok((cookies::set(SIGNUP_COOKIE, "", 0), body).into_response());
@@ -480,8 +485,10 @@ pub(crate) async fn reset_password(
     .execute(&mut *tx)
     .await?;
     session::revoke_all(&mut tx, service, user_id, None).await?;
+    revoke_tokens(&mut tx, user_id, VERIFY_EMAIL).await?;
     alert(&state, &mut tx, user_id, "identity.password_reset", &Email::PasswordReset).await?;
     tx.commit().await?;
+    service.clear_second_factor(&state, user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -519,6 +526,7 @@ pub(crate) async fn change_password(
             .await?;
     drop(conn);
     if let Some(hash) = stored {
+        service.mfa_attempts.hit(&state, &session.user_id.to_string()).await?;
         let current = input.current_password.unwrap_or_default();
         if !service.hasher.verify(current, Some(hash)).await?.valid {
             return Err(AppError::Unauthenticated);

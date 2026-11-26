@@ -51,6 +51,7 @@ x-backup: &backup
 
 services:
   postgres:
+    stop_grace_period: 60s
     <<: *postgres
     shm_size: 1g
     command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, hba_file=/etc/postgresql/pg_hba.conf]
@@ -69,6 +70,7 @@ services:
     secrets: [db_superuser_password, db_migrator_password, db_app_password]
 
   vault-db:
+    stop_grace_period: 60s
     <<: *postgres
     command:
       - postgres

@@ -172,6 +172,12 @@ impl Service {
         Ok(known)
     }
 
+    pub async fn clear_second_factor(&self, state: &AppState, user_id: uuid::Uuid) -> Result<(), AppError> {
+        let key = user_id.to_string();
+        self.mfa_attempts.reset(state, &key).await?;
+        self.mfa_daily.reset(state, &key).await
+    }
+
     pub async fn second_factor_attempt(&self, state: &AppState, user_id: uuid::Uuid) -> Result<(), AppError> {
         let key = user_id.to_string();
         self.mfa_attempts.hit(state, &key).await?;

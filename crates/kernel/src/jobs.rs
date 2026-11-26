@@ -179,6 +179,7 @@ struct Claimed {
 
 pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) -> Result<(), sqlx::Error> {
     let mut listener = PgListener::connect_with(&state.db).await?;
+    listener.eager_reconnect(false);
     listener.listen(CHANNEL).await?;
     state.jobs.ensure_schedules(&state.db).await?;
     let slots = Arc::new(Semaphore::new(state.config.job_concurrency));
@@ -209,7 +210,11 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) ->
         while tasks.try_join_next().is_some() {}
         if idle {
             tokio::select! {
-                _ = listener.recv() => {}
+                notification = listener.try_recv() => {
+                    if !matches!(notification, Ok(Some(_))) {
+                        sleep(IDLE_WAIT).await;
+                    }
+                }
                 () = sleep(IDLE_WAIT) => {}
                 _ = shutdown.changed() => {}
                 Some(_) = tasks.join_next() => {}

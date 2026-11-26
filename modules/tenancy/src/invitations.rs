@@ -63,7 +63,7 @@ pub(crate) async fn create(
         return Err(AppError::Forbidden);
     }
     ORG_INVITES.hit(&state, &member.org_id.to_string()).await?;
-    RECIPIENT_INVITES.hit(&state, &email).await?;
+    RECIPIENT_INVITES.hit(&state, &format!("{}:{email}", member.org_id)).await?;
     let token = format!("{}.{}", member.org_id.simple(), token::random_token());
     let id = sqlx::query_scalar!(
         "INSERT INTO tenancy.invitations (org_id, email_index, email_sealed, role_id, token_hash, invited_by, expires_at)

@@ -342,6 +342,7 @@ pub(crate) async fn resolve(
                     .execute(&mut *tx)
                     .await?;
                 session::revoke_all(&mut tx, service(state)?, user.id, None).await?;
+                crate::account::revoke_tokens(&mut tx, user.id, "verify_email").await?;
                 user.id
             }
             None => {

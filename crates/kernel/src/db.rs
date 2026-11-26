@@ -41,6 +41,7 @@ pub fn vault_migrator() -> Migrator {
     Migrator {
         migrations: VAULT_MIGRATIONS.migrations.clone(),
         table_name: Cow::Borrowed("_vault_migrations"),
+        ignore_missing: true,
         ..Migrator::DEFAULT
     }
 }
@@ -78,5 +79,23 @@ pub fn migrator(modules: &[Box<dyn Module>]) -> Result<Migrator, StartupError> {
     if let Some(duplicate) = migrations.iter().find(|migration| !seen.insert(migration.version)) {
         return Err(StartupError::DuplicateMigration(duplicate.version));
     }
-    Ok(Migrator { migrations: Cow::Owned(migrations), ..Migrator::DEFAULT })
+    Ok(Migrator { migrations: Cow::Owned(migrations), ignore_missing: true, ..Migrator::DEFAULT })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test(migrations = false)]
+    async fn older_releases_still_migrate_after_a_newer_one(db: PgPool) {
+        let modules: Vec<Box<dyn Module>> = vec![Box::new(crate::Kernel)];
+        let current = migrator(&modules).unwrap();
+        current.run(&db).await.unwrap();
+        let older = Migrator {
+            migrations: Cow::Owned(current.migrations[..current.migrations.len() - 1].to_vec()),
+            ..migrator(&modules).unwrap()
+        };
+        older.run(&db).await.unwrap();
+        assert!(vault_migrator().ignore_missing);
+    }
 }

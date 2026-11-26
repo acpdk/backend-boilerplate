@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 apt-get update
 apt-get -y full-upgrade
-apt-get -y install docker.io docker-compose nftables unattended-upgrades openssl
+apt-get -y install docker.io docker-buildx docker-compose nftables unattended-upgrades openssl
 
 install -m 0644 "$here/sysctl.conf" /etc/sysctl.d/90-backend.conf
 sysctl --system >/dev/null

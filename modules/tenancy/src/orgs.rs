@@ -416,6 +416,9 @@ pub(crate) async fn change_role(
     if !caller.owner && (touches_owner || outranked) {
         return Err(AppError::Forbidden);
     }
+    if touches_owner {
+        member.require_owner()?;
+    }
     if current.owner && role.builtin.as_deref() != Some("owner") && owners(&mut tx, member.org_id).await? <= 1
     {
         return Err(AppError::Conflict("an organization needs at least one owner".into()));
@@ -457,6 +460,9 @@ pub(crate) async fn remove_member(
     if current.owner {
         if !caller.owner {
             return Err(AppError::Forbidden);
+        }
+        if !leaving {
+            member.require_owner()?;
         }
         if owners(&mut tx, member.org_id).await? <= 1 {
             return Err(AppError::Conflict("an organization needs at least one owner".into()));
