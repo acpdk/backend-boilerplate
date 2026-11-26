@@ -26,6 +26,7 @@ Requirements: Rust (pinned by `rust-toolchain.toml`), Docker, `sqlx-cli`.
 
 ```sh
 docker run -d --name pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:18
+export SQLX_OFFLINE=true
 export DATABASE_URL=postgres://postgres:postgres@localhost:5432/dev
 export APP_ENV=development APP_PUBLIC_ORIGIN=http://localhost:8080 APP_DATABASE_URL=$DATABASE_URL APP_LOG_FORMAT=pretty
 export APP_MASTER_KEY=$(openssl rand -hex 32) APP_BLIND_INDEX_KEY=$(openssl rand -hex 32) BILLING_PLANS_FILE=deploy/plans.toml
@@ -35,9 +36,9 @@ sqlx migrate run --ignore-missing --source modules/_template/migrations
 cargo run -p server
 ```
 
-The last migration creates the `_template` module's tables, so the query macros also compile against this database and `cargo sqlx prepare --workspace` works without extra steps.
+`SQLX_OFFLINE=true` makes the query macros check against `.sqlx/` instead of the database, as in CI. Without it, the macros query `DATABASE_URL` while compiling, and the server can't be built to run the migrations that database is still missing. `cargo sqlx prepare` always uses the database, so the last migration creates the `_template` module's tables it needs.
 
-Checks run by CI, which sets `SQLX_OFFLINE=true` so the query macros check against `.sqlx/` instead of the database. Set it locally too, so the checks match CI whatever your development database contains. `cargo sqlx prepare` always uses the database, so it needs the template's migrations, as CI applies them.
+Checks run by CI:
 
 ```sh
 export SQLX_OFFLINE=true
