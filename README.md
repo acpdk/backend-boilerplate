@@ -31,15 +31,20 @@ export APP_ENV=development APP_PUBLIC_ORIGIN=http://localhost:8080 APP_DATABASE_
 export APP_MASTER_KEY=$(openssl rand -hex 32) APP_BLIND_INDEX_KEY=$(openssl rand -hex 32) BILLING_PLANS_FILE=deploy/plans.toml
 sqlx database create
 cargo run -p server -- migrate
+sqlx migrate run --ignore-missing --source modules/_template/migrations
 cargo run -p server
 ```
 
-Checks run by CI:
+The last migration creates the `_template` module's tables, so the query macros also compile against this database and `cargo sqlx prepare --workspace` works without extra steps.
+
+Checks run by CI, which sets `SQLX_OFFLINE=true` so the query macros check against `.sqlx/` instead of the database. Set it locally too, so the checks match CI whatever your development database contains. `cargo sqlx prepare` always uses the database, so it needs the template's migrations, as CI applies them.
 
 ```sh
+export SQLX_OFFLINE=true
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+sqlx migrate run --ignore-missing --source modules/_template/migrations
 cargo sqlx prepare --workspace --check
 cargo deny check && cargo audit && cargo vet
 ```
