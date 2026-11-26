@@ -34,12 +34,14 @@ cargo run -p server -- migrate
 cargo run -p server
 ```
 
-Checks run by CI:
+Checks run by CI, which sets `SQLX_OFFLINE=true` so the query macros check against `.sqlx/` instead of the database. Set it locally too: with `DATABASE_URL` exported, the macros query your development database, where the `_template` module's tables don't exist, and `module-template` fails to compile. `cargo sqlx prepare` always uses the database, so apply the template's migrations before it, as CI does.
 
 ```sh
+export SQLX_OFFLINE=true
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+sqlx migrate run --ignore-missing --source modules/_template/migrations
 cargo sqlx prepare --workspace --check
 cargo deny check && cargo audit && cargo vet
 ```
