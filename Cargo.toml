@@ -21,6 +21,7 @@ audit = { path = "modules/audit" }
 axum = { version = "0.8.9", features = ["macros", "http2"] }
 http = "1.5.0"
 aes-gcm = "0.11.1"
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 utoipa = { version = "6.0.0", features = ["uuid", "time"] }
 utoipa-axum = "0.3.0"
 argon2 = "0.6.0"
@@ -38,11 +39,13 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 totp-rs = { version = "6.0.0", features = ["otpauth"] }
 webauthn-rs = "0.6.2"
+x509-parser = "0.18.1"
 metrics = "0.24.6"
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
 mimalloc = "0.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+serde_cbor_2 = "0.13.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "time", "json"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net"] }

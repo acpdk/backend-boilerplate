@@ -1639,6 +1639,7 @@ name = "identity"
 version = "0.1.0"
 dependencies = [
  "argon2 0.6.0",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "hex",
@@ -1647,6 +1648,7 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "serde",
+ "serde_cbor_2",
  "serde_json",
  "sha1",
  "sha2",
@@ -1660,6 +1662,7 @@ dependencies = [
  "utoipa-axum",
  "uuid",
  "webauthn-rs",
+ "x509-parser",
 ]
 
 [[package]]
@@ -1917,6 +1920,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "askama",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "hex",

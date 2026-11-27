@@ -38,7 +38,7 @@ pub(crate) async fn request(
     Json(input): Json<Request>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
+    service.guard(&state, &service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let binding = token::random_token();
     if service.mail_allowed(&state, &email, ip).await? {

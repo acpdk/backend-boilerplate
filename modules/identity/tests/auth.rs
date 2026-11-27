@@ -659,3 +659,60 @@ async fn android_passkey_origins_are_configurable(db: PgPool) {
     let app = testing::app(db, vec![Box::new(Identity)], &env).await;
     assert_eq!(get(&app, "/auth/providers", None).await.status, StatusCode::OK);
 }
+
+async fn attested_app(db: PgPool) -> TestApp {
+    let mut env = ENV.to_vec();
+    env.push(("IDENTITY_APPLE_APP_IDS", "ABCDE12345.com.example.app"));
+    testing::app(db, vec![Box::new(Identity)], &env).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn device_challenges_exist_only_when_attestation_is_configured(db: PgPool) {
+    let plain = app(db.clone()).await;
+    assert_eq!(post(&plain, "/auth/device-challenge", json!({}), None).await.status, StatusCode::NOT_FOUND);
+    let app = attested_app(db).await;
+    let issued = post(&app, "/auth/device-challenge", json!({}), None).await;
+    assert_eq!(issued.status, StatusCode::OK);
+    assert_eq!(issued.body["challenge"].as_str().unwrap().len(), 43);
+}
+
+#[sqlx::test(migrations = false)]
+async fn attestation_answers_the_challenge_and_each_challenge_works_once(db: PgPool) {
+    let app = attested_app(db).await;
+    let forgot = |header: Option<String>| {
+        let headers: Vec<(&str, String)> =
+            header.into_iter().map(|value| ("x-device-attestation", value)).collect();
+        let app = &app;
+        async move {
+            let headers: Vec<(&str, &str)> =
+                headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
+            app.send(
+                Method::POST,
+                "/api/v1/auth/password/forgot",
+                Some(json!({ "email": "ada@example.com" })),
+                None,
+                &headers,
+            )
+            .await
+        }
+    };
+    for _ in 0..5 {
+        assert_eq!(forgot(None).await.status, StatusCode::ACCEPTED);
+    }
+    assert_eq!(forgot(None).await.body["type"], "/problems/challenge-required");
+    let challenge = post(&app, "/auth/device-challenge", json!({}), None).await.body["challenge"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let forged = forgot(Some(format!("apple {challenge} bm90IGFuIGF0dGVzdGF0aW9u"))).await;
+    assert_eq!(forged.body["type"], "/problems/challenge-required");
+    let unknown = forgot(Some("apple unknown-challenge bm90".to_owned())).await;
+    assert_eq!(unknown.body["type"], "/problems/challenge-required");
+    let malformed = forgot(Some("apple".to_owned())).await;
+    assert_eq!(malformed.body["type"], "/problems/challenge-required");
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.device_challenges")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
