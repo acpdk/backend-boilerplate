@@ -4,6 +4,10 @@ All notable changes to the kernel contract and core modules. Breaking changes in
 
 ## Unreleased
 
+Sign in with Apple:
+- `apple` OIDC provider with a client secret signed per request from the Sign in with Apple key, `form_post` answered at `/auth/oidc/apple/callback` (cookies ignored on that route through `kernel::http::CookielessPaths`), the name kept from the first sign-in, a native iOS finish (`native`, `name`), and refresh tokens revoked on unlink and erasure (`identity.oauth_accounts.refresh_sealed`, `client_id`).
+- `email_verified` is accepted as a boolean or the strings Apple sends.
+
 Push notifications:
 - New `push` module: device registration per session (`PUT`/`DELETE /push/device`), encrypted tokens, delivery jobs to APNs (token auth, HTTP/2) and FCM HTTP v1, removal of tokens reported as gone, and its `PersonalData` declaration.
 - `kernel::Notification` is the event modules publish to notify a person; `privacy` publishes `privacy.export_ready`.

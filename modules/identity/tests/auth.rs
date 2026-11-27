@@ -716,3 +716,83 @@ async fn attestation_answers_the_challenge_and_each_challenge_works_once(db: PgP
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+fn apple_env() -> Vec<(&'static str, &'static str)> {
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let document =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new()).unwrap();
+    let pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
+        STANDARD.encode(document.as_ref())
+    );
+    let mut env = ENV.to_vec();
+    env.extend([
+        ("IDENTITY_OIDC_PROVIDERS", "apple"),
+        ("IDENTITY_OIDC_APPLE_CLIENT_ID", "com.example.web"),
+        ("IDENTITY_OIDC_APPLE_NATIVE_CLIENT_ID", "com.example.app"),
+        ("IDENTITY_OIDC_APPLE_TEAM_ID", "TEAM123456"),
+        ("IDENTITY_OIDC_APPLE_KEY_ID", "KEY1234567"),
+        ("IDENTITY_OIDC_APPLE_KEY", Box::leak(pem.into_boxed_str())),
+    ]);
+    env
+}
+
+#[sqlx::test(migrations = false)]
+async fn apple_sign_in_posts_the_answer_back_and_keeps_the_name_once(db: PgPool) {
+    use tower::ServiceExt;
+
+    let app = testing::app(db.clone(), vec![Box::new(Identity)], &apple_env()).await;
+    assert_eq!(get(&app, "/auth/providers", None).await.body["providers"], json!(["apple"]));
+    let started = post(&app, "/auth/oidc/apple/start", json!({}), None).await;
+    assert_eq!(started.status, StatusCode::OK);
+    let url = url::Url::parse(started.body["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("appleid.apple.com"));
+    let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(params["response_mode"], "form_post");
+    assert_eq!(params["scope"], "openid email name");
+    assert_eq!(params["client_id"], "com.example.web");
+    assert_eq!(params["redirect_uri"], "https://app.example.com/api/v1/auth/oidc/apple/callback");
+    assert!(!params.contains_key("code_challenge"));
+    let user = url::form_urlencoded::byte_serialize(br#"{"name":{"firstName":"Ada","lastName":"Lovelace"}}"#)
+        .collect::<String>();
+    let form = format!("code=c-1&state={}&user={user}", params["state"]);
+    let request = axum::http::Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/auth/oidc/apple/callback")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", "cross-site")
+        .header("origin", "https://appleid.apple.com")
+        .header("cookie", "__cf_bm=edge")
+        .body(axum::body::Body::from(form))
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response.headers()["location"].to_str().unwrap();
+    assert_eq!(
+        location,
+        format!("https://app.example.com/auth/callback/apple?code=c-1&state={}", params["state"])
+    );
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT state->>'name' FROM identity.ceremonies WHERE kind = 'oidc'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(name.as_deref(), Some("Ada Lovelace"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_form_post_providers_take_the_callback(db: PgPool) {
+    let mut env = ENV.to_vec();
+    env.extend([
+        ("IDENTITY_OIDC_PROVIDERS", "google"),
+        ("IDENTITY_OIDC_GOOGLE_CLIENT_ID", "client-1"),
+        ("IDENTITY_OIDC_GOOGLE_CLIENT_SECRET", "secret"),
+    ]);
+    let app = testing::app(db, vec![Box::new(Identity)], &env).await;
+    let refused = app.send(Method::POST, "/api/v1/auth/oidc/google/callback", None, None, &[]).await;
+    assert_ne!(refused.status, StatusCode::SEE_OTHER);
+}

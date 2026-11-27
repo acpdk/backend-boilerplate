@@ -196,7 +196,17 @@ async fn readyz(State(state): State<AppState>) -> Result<StatusCode, AppError> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+#[derive(Debug, Clone, Default)]
+pub struct CookielessPaths(pub Vec<String>);
+
+async fn csrf_guard(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    let cookieless = state
+        .services
+        .get::<CookielessPaths>()
+        .is_some_and(|paths| paths.0.iter().any(|path| path == request.uri().path()));
+    if cookieless {
+        request.headers_mut().remove(header::COOKIE);
+    }
     if is_cross_site_with_cookies(&request, &state.config.public_origin) {
         return AppError::Forbidden.into_response();
     }
