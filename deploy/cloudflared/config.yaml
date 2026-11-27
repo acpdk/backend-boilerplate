@@ -10,13 +10,6 @@ originRequest:
   http2Origin: true
 
 ingress:
-  - hostname: origin.example.com
-    service: http://app:8080
-    originRequest:
-      access:
-        required: true
-        teamName: TEAM_NAME
-        audTag: [ORIGIN_AUD_TAG]
   - hostname: admin.example.com
     service: http://app:8080
     originRequest:
