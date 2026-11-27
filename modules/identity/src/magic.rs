@@ -17,7 +17,7 @@ use crate::{
     emails::Email,
     profile,
     service::service,
-    session::{self},
+    session,
 };
 
 pub(crate) const SEND_JOB: &str = "identity.send_magic_link";
