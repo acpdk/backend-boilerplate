@@ -233,7 +233,8 @@ impl FromRequestParts<AppState> for Member {
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "));
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .filter(|token| token.starts_with(KEY_PREFIX));
         if let Some(key) = bearer {
             let (key_id, permissions) = authenticate_key(state, org_id, key, &registry).await?;
             return Ok(Self { org_id, actor: Actor::ApiKey(key_id), permissions, owner: false, registry });

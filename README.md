@@ -56,6 +56,8 @@ After changing a query, run `cargo sqlx prepare --workspace` and commit `.sqlx/`
 
 All routes live under `/api/v1`, and the full contract is served at `/api/v1/openapi.json`. Generate a typed client with `npx openapi-typescript@7.13.0 openapi.json -o api.d.ts`. Browsers authenticate with the `__Host-session` cookie; machine clients send `Authorization: Bearer sk_...` on organization routes.
 
+Native apps (Android, iOS) cannot use the cookie. They send `x-session-transport: bearer` on the sign-in requests (`/auth/login`, `/auth/verify-email`, `/auth/magic-link/verify`, `/auth/oidc/{provider}/finish`, `/auth/passkeys/login/finish`, `/auth/mfa/*`, `/auth/totp/confirm`), and the response carries the session as `session_token` (`ss_...`) in the JSON body instead of a cookie. Every later request sends `Authorization: Bearer ss_...`. When the second factor or TOTP enrolment rotates the session, the response carries the new token. The server issues a bearer token only to requests without `Origin` and `Sec-Fetch-Site`, which browsers always send and scripts cannot remove, so a script on the web origin can never read a session token. Bearer sessions are the same rows as cookie sessions: same timeouts, listed under devices and revoked the same way. Requests without cookies are not subject to the CSRF guard.
+
 | Area | Routes |
 |---|---|
 | Sign-in options | `POST /auth/magic-link`, `/auth/magic-link/verify`, `GET /auth/providers`, `POST /auth/oidc/{provider}/{start,link,finish}`, `GET /auth/oidc`, `DELETE /auth/oidc/{provider}` |

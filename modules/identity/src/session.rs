@@ -13,6 +13,7 @@ use kernel::{
     token,
 };
 use serde::Serialize;
+use serde_json::Value;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -23,6 +24,8 @@ use crate::{
 };
 
 const COOKIE: &str = "__Host-session";
+const BEARER_PREFIX: &str = "ss_";
+const TRANSPORT_HEADER: &str = "x-session-transport";
 const STEP_UP_WINDOW: time::Duration = time::Duration::minutes(10);
 
 #[derive(Debug, Clone)]
@@ -135,15 +138,39 @@ pub(crate) async fn revoke_all(
     Ok(())
 }
 
-pub(crate) fn set_cookie(
+fn set_cookie(
     token: &str,
     service: &Service,
 ) -> axum::response::AppendHeaders<[(header::HeaderName, HeaderValue); 1]> {
     cookies::set(COOKIE, token, service.session_absolute.as_secs())
 }
 
+pub(crate) fn issue(token: &str, service: &Service, headers: &HeaderMap, mut body: Value) -> Response {
+    if wants_bearer(headers) {
+        body["session_token"] = Value::String(format!("{BEARER_PREFIX}{token}"));
+        return Json(body).into_response();
+    }
+    (set_cookie(token, service), Json(body)).into_response()
+}
+
+fn wants_bearer(headers: &HeaderMap) -> bool {
+    headers.get(TRANSPORT_HEADER).is_some_and(|value| value == "bearer")
+        && !headers.contains_key("sec-fetch-site")
+        && !headers.contains_key(header::ORIGIN)
+}
+
 fn token_from(parts: &Parts) -> Option<&str> {
-    cookies::get(&parts.headers, COOKIE)
+    bearer_token(&parts.headers).or_else(|| cookies::get(&parts.headers, COOKIE))
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")?
+        .strip_prefix(BEARER_PREFIX)
+        .filter(|token| !token.is_empty())
 }
 
 async fn resolve(state: &AppState, token: &str) -> Result<Option<SessionUser>, AppError> {
@@ -327,6 +354,45 @@ mod tests {
             let request = axum::http::Request::builder().header(header::COOKIE, cookie).body(()).unwrap();
             let (parts, ()) = request.into_parts();
             let _ = token_from(&parts);
+        }
+    }
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, HeaderValue::from_static(value));
+        }
+        map
+    }
+
+    #[test]
+    fn bearer_transport_is_only_for_clients_without_browser_headers() {
+        assert!(wants_bearer(&headers(&[(TRANSPORT_HEADER, "bearer")])));
+        assert!(!wants_bearer(&headers(&[])));
+        assert!(!wants_bearer(&headers(&[(TRANSPORT_HEADER, "cookie")])));
+        assert!(!wants_bearer(&headers(&[(TRANSPORT_HEADER, "bearer"), ("sec-fetch-site", "same-origin")])));
+        assert!(!wants_bearer(&headers(&[
+            (TRANSPORT_HEADER, "bearer"),
+            ("origin", "https://app.example.com")
+        ])));
+    }
+
+    #[test]
+    fn reads_session_bearer_but_not_api_keys() {
+        assert_eq!(bearer_token(&headers(&[("authorization", "Bearer ss_abc123")])), Some("abc123"));
+        assert_eq!(bearer_token(&headers(&[("authorization", "Bearer sk_live_abc")])), None);
+        assert_eq!(bearer_token(&headers(&[("authorization", "Bearer ss_")])), None);
+        assert_eq!(bearer_token(&headers(&[("authorization", "Basic ss_abc")])), None);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn authorization_parsing_never_panics(value in "[ -~]{0,300}") {
+            let mut map = HeaderMap::new();
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                map.insert(header::AUTHORIZATION, value);
+            }
+            let _ = bearer_token(&map);
         }
     }
 
