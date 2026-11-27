@@ -7,7 +7,7 @@ use axum::{
 };
 use identity::{Authenticated, RecentAuth};
 use kernel::{
-    AppError, AppState,
+    AppError, AppState, Notification,
     audit::{self, Entry},
     http::Json,
     privacy::{PersonalDataRegistry, Subject},
@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::{BUILD_EXPORT_JOB, emails::Email, notify, scoped, service, subject_id};
 
 const EXPORT_CONTEXT: &str = "privacy.export";
+pub const EXPORT_READY: &str = "privacy.export_ready";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct BuildExport {
@@ -236,6 +237,12 @@ pub(crate) async fn build(state: AppState, input: BuildExport) -> Result<(), App
     .await?;
     if let Some(requester) = requester {
         notify(&state, &mut tx, requester, &Email::ExportReady { link: service.settings_link() }).await?;
+        let ready = Notification {
+            user_id: requester,
+            kind: EXPORT_READY.to_owned(),
+            id: Some(input.request_id.to_string()),
+        };
+        state.jobs.publish(&mut tx, &ready).await?;
     }
     tx.commit().await?;
     Ok(())

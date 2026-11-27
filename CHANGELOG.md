@@ -4,6 +4,11 @@ All notable changes to the kernel contract and core modules. Breaking changes in
 
 ## Unreleased
 
+Push notifications:
+- New `push` module: device registration per session (`PUT`/`DELETE /push/device`), encrypted tokens, delivery jobs to APNs (token auth, HTTP/2) and FCM HTTP v1, removal of tokens reported as gone, and its `PersonalData` declaration.
+- `kernel::Notification` is the event modules publish to notify a person; `privacy` publishes `privacy.export_ready`.
+- `reqwest` enables `http2`, which APNs requires.
+
 Device attestation for native apps:
 - `challenge-required` also accepts App Attest (iOS) and Play Integrity (Android) through `x-device-attestation`, with single-use challenges from `POST /auth/device-challenge` (`identity.device_challenges`). Off unless `IDENTITY_APPLE_APP_IDS` or `IDENTITY_PLAY_INTEGRITY_PACKAGE` is set.
 - `kernel::google::ServiceAccount` signs Google OAuth assertions and caches the access token.

@@ -13,6 +13,7 @@ workspace = true
 app.workspace = true
 audit.workspace = true
 privacy.workspace = true
+push.workspace = true
 billing.workspace = true
 identity.workspace = true
 mail.workspace = true

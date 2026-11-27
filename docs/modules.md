@@ -26,6 +26,7 @@ pub fn modules() -> Vec<Box<dyn Module>> {
 | Plans | Gate paid features with `billing::entitlements(&state, org_id).await?.require("feature")?` |
 | Personal data | Encrypt with `state.vault()?.encrypt(subject, "module.field", value)`, look up with `blind_index`, implement `PersonalData` |
 | Side effects | Publish events or enqueue jobs inside the same transaction as the write; never call external services inline |
+| Notifications | Publish `kernel::Notification { user_id, kind, id }` in the same transaction; the `push` module delivers it. Put no personal data in `kind` or `id` |
 | Audit | `member.audit(&mut tx, "module.action", target)` for every security or administrative change |
 | API | Annotate handlers with `#[utoipa::path]` and register them with `routes!`. Run `cargo run -p server -- openapi > openapi.json` |
 | Errors | Return `AppError`; it renders RFC 9457 problems and never leaks internals |
