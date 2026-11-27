@@ -47,7 +47,7 @@ fn payload(token: &str, message: &Message) -> Value {
     if let Some(id) = &message.id {
         data["id"] = json!(id);
     }
-    json!({ "message": { "token": token, "data": data, "android": { "priority": "high" } } })
+    json!({ "message": { "fid": token, "data": data, "android": { "priority": "high" } } })
 }
 
 fn outcome(status: u16) -> Outcome {
@@ -68,7 +68,7 @@ mod tests {
         let message = Message { kind: "privacy.export_ready".into(), id: Some("r1".into()) };
         assert_eq!(
             payload("t1", &message),
-            json!({ "message": { "token": "t1", "data": { "kind": "privacy.export_ready", "id": "r1" }, "android": { "priority": "high" } } })
+            json!({ "message": { "fid": "t1", "data": { "kind": "privacy.export_ready", "id": "r1" }, "android": { "priority": "high" } } })
         );
         let bare = Message { kind: "x".into(), id: None };
         assert_eq!(payload("t1", &bare)["message"]["data"], json!({ "kind": "x" }));
