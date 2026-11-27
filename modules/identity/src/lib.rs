@@ -1,5 +1,6 @@
 mod account;
 mod app_attest;
+mod apple;
 mod attestation;
 mod binding;
 mod cookies;
@@ -19,7 +20,7 @@ use std::{sync::Arc, time::Duration};
 
 use kernel::{
     AppError, AppState, Broadcast, Env, JobSpec, Module, Services, StartupError, Trigger,
-    privacy::PersonalData,
+    http::CookielessPaths, privacy::PersonalData,
 };
 use sqlx::migrate::Migrator;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -43,6 +44,15 @@ impl Module for Identity {
         let service = Arc::new(service::Service::from_env(env, broadcast.clone())?);
         let local = Arc::clone(&service);
         broadcast.subscribe("identity", move |key| local.evict(key));
+        let mut cookieless = services.get::<CookielessPaths>().cloned().unwrap_or_default();
+        cookieless.0.extend(
+            service
+                .providers
+                .iter()
+                .filter(|provider| provider.form_post)
+                .map(|provider| oidc::callback_path(&provider.name)),
+        );
+        services.insert(cookieless);
         services.insert(service);
         Ok(())
     }
@@ -82,6 +92,7 @@ impl Module for Identity {
             .routes(routes!(oidc::start))
             .routes(routes!(oidc::link))
             .routes(routes!(oidc::finish))
+            .routes(routes!(oidc::callback))
             .routes(routes!(attestation::challenge))
     }
 
