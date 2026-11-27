@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::{
     account::{normalize_email, revoke_tokens, send, signed_in},
-    cookies,
+    binding, cookies,
     emails::Email,
     profile,
     service::service,
@@ -46,7 +46,7 @@ pub(crate) async fn request(
         let job = MagicRequest { email, binding: hex::encode(token::hash_token(&binding)) };
         state.jobs.enqueue(&mut conn, SEND_JOB, &job).await?;
     }
-    Ok((StatusCode::ACCEPTED, cookies::set(COOKIE, &binding, 900)).into_response())
+    Ok(binding::issue(&headers, StatusCode::ACCEPTED, COOKIE, &binding, 900, json!({})))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -98,7 +98,7 @@ pub(crate) async fn verify(
     Json(input): Json<Verify>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    let binding = cookies::get(&headers, COOKIE).ok_or(AppError::Unauthenticated)?;
+    let binding = binding::read(&headers, COOKIE).ok_or(AppError::Unauthenticated)?;
     let mut tx = state.db.begin().await?;
     let user_id = sqlx::query_scalar!(
         "DELETE FROM identity.tokens

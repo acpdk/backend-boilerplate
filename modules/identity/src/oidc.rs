@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     UserRegistered,
     account::{alert, signed_in},
-    cookies,
+    binding, cookies,
     emails::Email,
     profile,
     service::service,
@@ -169,7 +169,7 @@ pub(crate) async fn start(
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
     service.guard(&service.login_limit, &ip.bucket(), &headers, ip.0).await?;
-    begin(&state, &name, None).await
+    begin(&state, &name, None, &headers).await
 }
 
 #[utoipa::path(post, path = "/auth/oidc/{provider}/link", tag = "identity", params(("provider" = String, Path)), responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
@@ -177,11 +177,17 @@ pub(crate) async fn link(
     State(state): State<AppState>,
     Path(name): Path<String>,
     RecentAuth(session): RecentAuth,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    begin(&state, &name, Some(session.user_id)).await
+    begin(&state, &name, Some(session.user_id), &headers).await
 }
 
-async fn begin(state: &AppState, name: &str, link_user: Option<Uuid>) -> Result<Response, AppError> {
+async fn begin(
+    state: &AppState,
+    name: &str,
+    link_user: Option<Uuid>,
+    headers: &HeaderMap,
+) -> Result<Response, AppError> {
     let service = service(state)?;
     let provider = service.provider(name)?;
     let binding = token::random_token();
@@ -210,7 +216,7 @@ async fn begin(state: &AppState, name: &str, link_user: Option<Uuid>) -> Result<
         .append_pair("nonce", &ceremony.nonce)
         .append_pair("code_challenge", &pkce_challenge(&ceremony.verifier))
         .append_pair("code_challenge_method", "S256");
-    Ok((cookies::set(COOKIE, &binding, 600), Json(json!({ "url": url.as_str() }))).into_response())
+    Ok(binding::issue(headers, StatusCode::OK, COOKIE, &binding, 600, json!({ "url": url.as_str() })))
 }
 
 fn redirect_uri(origin: &str, provider: &str) -> String {
@@ -245,7 +251,7 @@ pub(crate) async fn finish(
     .ok_or_else(invalid)?;
     let ceremony: CeremonyState = serde_json::from_value(row.state)?;
     let bound =
-        cookies::get(&headers, COOKIE).is_some_and(|binding| token::hash_token(binding) == ceremony.binding);
+        binding::read(&headers, COOKIE).is_some_and(|binding| token::hash_token(binding) == ceremony.binding);
     if !bound || ceremony.provider != provider.name {
         return Err(AppError::Unauthenticated);
     }
