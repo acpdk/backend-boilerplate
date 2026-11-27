@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use url::Url;
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
-use crate::{oidc::Provider, password::Hasher, session::SessionUser};
+use crate::{attestation::Attestation, oidc::Provider, password::Hasher, session::SessionUser};
 
 const HIBP_HOST: &str = "api.pwnedpasswords.com";
 const TURNSTILE_HOST: &str = "challenges.cloudflare.com";
@@ -59,6 +59,8 @@ pub(crate) struct Service {
     mail_local: SharedLimiter,
     mail_global: SharedLimiter,
     pub turnstile: Option<Turnstile>,
+    pub attestation: Option<Attestation>,
+    pub device_challenge_limit: RateLimiter,
     pub providers: Vec<Provider>,
     broadcast: Broadcast,
     pub generation: Generation,
@@ -84,7 +86,10 @@ impl Service {
         let breach_check =
             if env.or("IDENTITY_BREACH_CHECK", true)? { Some(Outbound::new(&[HIBP_HOST])?) } else { None };
         let android: String = env.or("IDENTITY_ANDROID_APK_KEY_HASHES", String::new())?;
+        let android_hashes: Vec<String> =
+            android.split(',').map(str::trim).filter(|hash| !hash.is_empty()).map(str::to_owned).collect();
         let android = android_origins(&android)?;
+        let attestation = Attestation::from_env(env, &android_hashes)?;
         let webauthn = WebauthnBuilder::new(&rp_id, &origin_url)
             .map(|builder| android.iter().fold(builder, WebauthnBuilder::append_allowed_origin))
             .and_then(|builder| builder.rp_name(&product).build())
@@ -120,6 +125,8 @@ impl Service {
             mail_local: SharedLimiter::new("mail", 5, minutes(60)),
             mail_global: SharedLimiter::new("mail_global", 20, minutes(60)),
             turnstile,
+            attestation,
+            device_challenge_limit: RateLimiter::new(30, minutes(5)),
             providers: Provider::all_from_env(env)?,
             broadcast,
             generation: Generation::default(),
@@ -128,6 +135,7 @@ impl Service {
 
     pub async fn guard(
         &self,
+        state: &AppState,
         limiter: &RateLimiter,
         key: &str,
         headers: &HeaderMap,
@@ -137,8 +145,8 @@ impl Service {
         if count > limiter.limit() {
             return Err(AppError::RateLimited { retry_after_secs: 60 });
         }
-        if self.turnstile.is_some() && count > limiter.limit() / 2 {
-            return self.challenge(headers, ip).await;
+        if self.challenges() && count > limiter.limit() / 2 {
+            return self.challenge(state, headers, ip).await;
         }
         Ok(())
     }
@@ -213,15 +221,26 @@ impl Service {
         }
     }
 
-    pub async fn challenge(&self, headers: &HeaderMap, ip: IpAddr) -> Result<(), AppError> {
-        let Some(turnstile) = &self.turnstile else {
+    pub fn challenges(&self) -> bool {
+        self.turnstile.is_some() || self.attestation.is_some()
+    }
+
+    pub async fn challenge(&self, state: &AppState, headers: &HeaderMap, ip: IpAddr) -> Result<(), AppError> {
+        if !self.challenges() {
             return Err(AppError::RateLimited { retry_after_secs: 900 });
-        };
-        let token = headers.get("x-turnstile-token").and_then(|value| value.to_str().ok());
-        match token {
-            Some(token) if turnstile.verify(token, ip).await => Ok(()),
-            _ => Err(AppError::ChallengeRequired),
         }
+        let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        if let (Some(turnstile), Some(token)) = (&self.turnstile, header("x-turnstile-token"))
+            && turnstile.verify(token, ip).await
+        {
+            return Ok(());
+        }
+        if let (Some(attestation), Some(proof)) = (&self.attestation, header(crate::attestation::HEADER))
+            && attestation.verify(state, proof).await?
+        {
+            return Ok(());
+        }
+        Err(AppError::ChallengeRequired)
     }
 
     pub fn provider(&self, name: &str) -> Result<&Provider, AppError> {

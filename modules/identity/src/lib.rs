@@ -1,4 +1,6 @@
 mod account;
+mod app_attest;
+mod attestation;
 mod binding;
 mod cookies;
 mod data;
@@ -8,6 +10,7 @@ mod mfa;
 mod oidc;
 mod passkeys;
 mod password;
+mod play_integrity;
 mod profile;
 mod service;
 mod session;
@@ -79,6 +82,7 @@ impl Module for Identity {
             .routes(routes!(oidc::start))
             .routes(routes!(oidc::link))
             .routes(routes!(oidc::finish))
+            .routes(routes!(attestation::challenge))
     }
 
     fn personal_data(&self) -> Option<Arc<dyn PersonalData>> {
@@ -105,6 +109,7 @@ async fn prune(state: AppState, (): ()) -> Result<(), AppError> {
     .await?;
     sqlx::query!("DELETE FROM identity.tokens WHERE expires_at < now()").execute(&mut *tx).await?;
     sqlx::query!("DELETE FROM identity.ceremonies WHERE expires_at < now()").execute(&mut *tx).await?;
+    sqlx::query!("DELETE FROM identity.device_challenges WHERE expires_at < now()").execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }

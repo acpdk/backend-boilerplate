@@ -10,6 +10,32 @@
     "version": "1"
   },
   "paths": {
+    "/api/v1/auth/device-challenge": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "operationId": "challenge",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [

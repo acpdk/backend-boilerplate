@@ -168,7 +168,7 @@ pub(crate) async fn start(
     ip: ClientIp,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.guard(&service.login_limit, &ip.bucket(), &headers, ip.0).await?;
+    service.guard(&state, &service.login_limit, &ip.bucket(), &headers, ip.0).await?;
     begin(&state, &name, None, &headers).await
 }
 

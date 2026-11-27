@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO identity.device_challenges (challenge_hash, expires_at) VALUES ($1, now() + interval '5 minutes')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "31ae73557ee708f6178da089cb780b9a9ea0809d8388cc45e3b50f56290d6ac0"
+}

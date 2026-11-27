@@ -4,6 +4,7 @@ mod config;
 pub mod db;
 mod error;
 mod generation;
+pub mod google;
 pub mod http;
 mod jobs;
 mod limit;

@@ -4,6 +4,11 @@ All notable changes to the kernel contract and core modules. Breaking changes in
 
 ## Unreleased
 
+Device attestation for native apps:
+- `challenge-required` also accepts App Attest (iOS) and Play Integrity (Android) through `x-device-attestation`, with single-use challenges from `POST /auth/device-challenge` (`identity.device_challenges`). Off unless `IDENTITY_APPLE_APP_IDS` or `IDENTITY_PLAY_INTEGRITY_PACKAGE` is set.
+- `kernel::google::ServiceAccount` signs Google OAuth assertions and caches the access token.
+- `Service::guard` and `Service::challenge` take the `AppState`.
+
 Security fixes from the first audit:
 - Sign-up is bound to the browser with `__Host-signup`; confirming from another browser discards the sign-up password, and OIDC sign-in into an unconfirmed account does the same.
 - Login lockout is per address and network, failures count for unknown addresses too, and a global threshold asks for Turnstile instead of locking the owner out. Mail sent per address is capped at 5 per hour.

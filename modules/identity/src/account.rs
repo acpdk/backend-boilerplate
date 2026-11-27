@@ -220,7 +220,7 @@ pub(crate) async fn signup(
 ) -> Result<Response, AppError> {
     let locale = locale(input.locale.as_deref(), &headers);
     let service = service(&state)?;
-    service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
+    service.guard(&state, &service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     let name = clean_name(&input.name)?;
     check_policy(&input.password, &email, false, &service.product)?;
@@ -336,15 +336,15 @@ pub(crate) async fn login(
     Json(input): Json<Credentials>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    service.guard(&service.login_limit, &ip.bucket(), &headers, ip.0).await?;
+    service.guard(&state, &service.login_limit, &ip.bucket(), &headers, ip.0).await?;
     let email = normalize_email(&input.email).unwrap_or_default();
     let local = format!("{email}|{}", ip.bucket());
     if service.login_failures.record(&state, &local).await? > service.login_failures.limit() {
         return Err(AppError::RateLimited { retry_after_secs: 900 });
     }
     let total = service.account_failures.record(&state, &email).await?;
-    if service.turnstile.is_some() && total > service.account_failures.limit() {
-        service.challenge(&headers, ip.0).await?;
+    if service.challenges() && total > service.account_failures.limit() {
+        service.challenge(&state, &headers, ip.0).await?;
     }
     let account = sqlx::query!(
         r#"SELECT u.id, u.locale, u.email_verified_at IS NOT NULL AS "verified!", p.hash AS "hash?",
@@ -443,7 +443,7 @@ pub(crate) async fn forgot_password(
     Json(input): Json<EmailInput>,
 ) -> Result<StatusCode, AppError> {
     let service = service(&state)?;
-    service.guard(&service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
+    service.guard(&state, &service.signup_limit, &ClientIp(ip).bucket(), &headers, ip).await?;
     let email = normalize_email(&input.email)?;
     if service.mail_allowed(&state, &email, ip).await? {
         let mut conn = state.db.acquire().await?;
