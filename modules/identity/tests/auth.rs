@@ -453,3 +453,88 @@ async fn publishes_the_openapi_document(db: PgPool) {
     assert!(document.body["paths"]["/api/v1/auth/login"]["post"].is_object());
     assert!(document.body["components"]["securitySchemes"]["session"].is_object());
 }
+
+fn bearer(response: &TestResponse) -> String {
+    response.body["session_token"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrations = false)]
+async fn native_clients_get_a_bearer_session_instead_of_a_cookie(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let credentials = json!({ "email": "ada@example.com", "password": PASSWORD });
+
+    let signed_in = app.native(Method::POST, "/api/v1/auth/login", Some(credentials.clone()), None).await;
+    assert_eq!(signed_in.status, StatusCode::OK);
+    assert_eq!(signed_in.body["mfa_required"], false);
+    assert!(signed_in.cookie("__Host-session").is_none());
+    let token = bearer(&signed_in);
+    assert!(token.starts_with("ss_"));
+
+    let me = app.native(Method::GET, "/api/v1/me", None, Some(&token)).await;
+    assert_eq!(me.status, StatusCode::OK);
+    let devices = app.native(Method::GET, "/api/v1/auth/sessions", None, Some(&token)).await;
+    assert_eq!(devices.body.as_array().unwrap().len(), 2);
+
+    let logout = app.native(Method::POST, "/api/v1/auth/logout", None, Some(&token)).await;
+    assert_eq!(logout.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.native(Method::GET, "/api/v1/me", None, Some(&token)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn browsers_never_receive_a_readable_session_token(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let credentials = json!({ "email": "ada@example.com", "password": PASSWORD });
+    let response = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(credentials),
+            None,
+            &[("x-session-transport", "bearer")],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(response.body.get("session_token").is_none());
+    assert!(response.cookie("__Host-session").is_some());
+}
+
+#[sqlx::test(migrations = false)]
+async fn bearer_sessions_reject_api_keys_and_unknown_tokens(db: PgPool) {
+    let app = app(db).await;
+    for token in ["sk_live_abc", "ss_unknown", "ss_"] {
+        let response = app.native(Method::GET, "/api/v1/me", None, Some(token)).await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{token}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn native_second_factor_rotates_the_bearer_token(db: PgPool) {
+    let app = app(db).await;
+    let session = register(&app, "ada@example.com").await;
+    let secret =
+        post(&app, "/auth/totp", json!({}), Some(&session)).await.body["secret"].as_str().unwrap().to_owned();
+    post(&app, "/auth/totp/confirm", json!({ "code": totp_code(&secret, -30) }), Some(&session)).await;
+
+    let credentials = json!({ "email": "ada@example.com", "password": PASSWORD });
+    let partial = app.native(Method::POST, "/api/v1/auth/login", Some(credentials), None).await;
+    assert_eq!(partial.body["mfa_required"], true);
+    let partial = bearer(&partial);
+    let blocked = app.native(Method::GET, "/api/v1/me", None, Some(&partial)).await;
+    assert_eq!(blocked.body["type"], "/problems/mfa-required");
+
+    let code = json!({ "code": totp_code(&secret, 0) });
+    let verified = app.native(Method::POST, "/api/v1/auth/mfa/totp", Some(code), Some(&partial)).await;
+    assert_eq!(verified.status, StatusCode::OK);
+    let full = bearer(&verified);
+    assert_ne!(full, partial);
+    assert_eq!(app.native(Method::GET, "/api/v1/me", None, Some(&full)).await.status, StatusCode::OK);
+    assert_eq!(
+        app.native(Method::GET, "/api/v1/me", None, Some(&partial)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}

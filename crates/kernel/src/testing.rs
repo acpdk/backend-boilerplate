@@ -159,6 +159,28 @@ impl TestApp {
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
+        self.dispatch(builder, body).await
+    }
+
+    pub async fn native(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        bearer: Option<&str>,
+    ) -> TestResponse {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("cf-connecting-ip", "203.0.113.7")
+            .header("x-session-transport", "bearer");
+        if let Some(token) = bearer {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        self.dispatch(builder, body).await
+    }
+
+    async fn dispatch(&self, mut builder: axum::http::request::Builder, body: Option<Value>) -> TestResponse {
         let body = match body {
             Some(json) => {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");

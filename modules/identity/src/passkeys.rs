@@ -17,7 +17,7 @@ use webauthn_rs::prelude::{
 };
 
 use crate::{
-    account::{alert, session_response, signed_in},
+    account::{alert, signed_in},
     emails::Email,
     profile,
     service::service,
@@ -239,5 +239,5 @@ pub(crate) async fn login_finish(
     let token = session::create(&mut tx, service, user_id, aal, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, "passkey").await?;
     tx.commit().await?;
-    Ok(session_response(&token, service, json!({ "mfa_required": false })))
+    Ok(session::issue(&token, service, &headers, json!({ "mfa_required": false })))
 }

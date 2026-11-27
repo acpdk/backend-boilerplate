@@ -17,7 +17,7 @@ use crate::{
     emails::Email,
     profile,
     service::service,
-    session::{self, set_cookie},
+    session,
 };
 
 pub(crate) const SEND_JOB: &str = "identity.send_magic_link";
@@ -119,6 +119,9 @@ pub(crate) async fn verify(
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, "magic_link").await?;
     tx.commit().await?;
-    Ok((set_cookie(&token, service), cookies::set(COOKIE, "", 0), Json(json!({ "mfa_required": mfa })))
+    Ok((
+        cookies::set(COOKIE, "", 0),
+        session::issue(&token, service, &headers, json!({ "mfa_required": mfa })),
+    )
         .into_response())
 }

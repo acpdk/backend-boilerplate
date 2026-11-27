@@ -13,7 +13,7 @@ use kernel::{
     token,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -23,8 +23,8 @@ use crate::{
     emails::Email,
     password::{check_policy, reject_breached},
     profile,
-    service::{Service, service},
-    session::{self, Authenticated, RecentAuth, set_cookie},
+    service::service,
+    session::{self, Authenticated, RecentAuth},
 };
 
 const SIGNUP_COOKIE: &str = "__Host-signup";
@@ -317,8 +317,8 @@ pub(crate) async fn verify_email(
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, "email_link").await?;
     tx.commit().await?;
-    let body = Json(json!({ "mfa_required": false }));
-    Ok((set_cookie(&token, service), cookies::set(SIGNUP_COOKIE, "", 0), body).into_response())
+    let body = json!({ "mfa_required": false });
+    Ok((cookies::set(SIGNUP_COOKIE, "", 0), session::issue(&token, service, &headers, body)).into_response())
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -401,7 +401,7 @@ pub(crate) async fn login(
     let token = session::create(&mut tx, service, account.id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, account.id, ip.0, "password").await?;
     tx.commit().await?;
-    Ok((set_cookie(&token, service), Json(json!({ "mfa_required": account.mfa }))).into_response())
+    Ok(session::issue(&token, service, &headers, json!({ "mfa_required": account.mfa })))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -606,10 +606,6 @@ pub(crate) async fn update_me(
     .execute(&state.db)
     .await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-pub(crate) fn session_response(token: &str, service: &Service, body: Value) -> Response {
-    (set_cookie(token, service), Json(body)).into_response()
 }
 
 #[cfg(test)]

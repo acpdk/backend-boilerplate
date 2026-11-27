@@ -471,3 +471,17 @@ async fn organizations_can_require_device_bound_passkeys_for_admins(db: PgPool) 
     assert_eq!(allowed.status, StatusCode::OK);
     assert_eq!(allowed.body["require_device_bound_admins"], true);
 }
+
+#[sqlx::test(migrations = false)]
+async fn organization_routes_accept_native_bearer_sessions(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let credentials = json!({ "email": "ada@example.com", "password": PASSWORD });
+    let signed_in = app.native(Method::POST, "/api/v1/auth/login", Some(credentials), None).await;
+    let token = signed_in.body["session_token"].as_str().unwrap().to_owned();
+    let orgs = app.native(Method::GET, "/api/v1/orgs", None, Some(&token)).await;
+    assert_eq!(orgs.status, StatusCode::OK);
+    let org = orgs.body[0]["id"].as_str().unwrap();
+    let detail = app.native(Method::GET, &format!("/api/v1/orgs/{org}"), None, Some(&token)).await;
+    assert_eq!(detail.status, StatusCode::OK);
+}

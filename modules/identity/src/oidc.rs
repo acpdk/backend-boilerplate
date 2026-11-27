@@ -24,7 +24,7 @@ use crate::{
     emails::Email,
     profile,
     service::service,
-    session::{self, Authenticated, RecentAuth, set_cookie},
+    session::{self, Authenticated, RecentAuth},
 };
 
 const COOKIE: &str = "__Host-oidc";
@@ -284,7 +284,10 @@ pub(crate) async fn finish(
     let token = session::create(&mut tx, service, user_id, 1, &session::client(&headers, ip)).await?;
     signed_in(&state, &mut tx, user_id, ip.0, &format!("oidc:{}", provider.name)).await?;
     tx.commit().await?;
-    Ok((set_cookie(&token, service), cookies::set(COOKIE, "", 0), Json(json!({ "mfa_required": mfa })))
+    Ok((
+        cookies::set(COOKIE, "", 0),
+        session::issue(&token, service, &headers, json!({ "mfa_required": mfa })),
+    )
         .into_response())
 }
 

@@ -1,4 +1,8 @@
-use axum::{extract::State, http::StatusCode, response::Response};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use kernel::{AppError, AppState, http::Json};
 use rand::RngExt;
 use serde::Deserialize;
@@ -8,7 +12,7 @@ use totp_rs::{Builder, Secret, Totp};
 use uuid::Uuid;
 
 use crate::{
-    account::{alert, session_response},
+    account::alert,
     emails::Email,
     profile,
     service::service,
@@ -127,6 +131,7 @@ async fn check_totp(
 pub(crate) async fn confirm(
     State(state): State<AppState>,
     RecentAuth(session): RecentAuth,
+    headers: HeaderMap,
     Json(input): Json<CodeInput>,
 ) -> Result<Response, AppError> {
     let codes: Vec<String> = (0..RECOVERY_CODES).map(|_| recovery_code()).collect();
@@ -147,7 +152,7 @@ pub(crate) async fn confirm(
     let token = session::elevate(&mut tx, service, &session).await?;
     alert(&state, &mut tx, session.user_id, "identity.totp_enabled", &Email::TotpEnabled).await?;
     tx.commit().await?;
-    Ok(session_response(&token, service, json!({ "recovery_codes": codes })))
+    Ok(session::issue(&token, service, &headers, json!({ "recovery_codes": codes })))
 }
 
 #[utoipa::path(delete, path = "/auth/totp", tag = "identity", responses((status = "2XX", description = "Success"), (status = "4XX", body = kernel::Problem)))]
@@ -172,19 +177,21 @@ pub(crate) async fn disable(
 pub(crate) async fn verify_totp(
     State(state): State<AppState>,
     Session(session): Session,
+    headers: HeaderMap,
     Json(input): Json<CodeInput>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
     let mut conn = state.db.acquire().await?;
     check_totp(&state, &mut conn, session.user_id, &input.code, true).await?;
     let token = session::elevate(&mut conn, service, &session).await?;
-    Ok(session_response(&token, service, json!({ "mfa_required": false })))
+    Ok(session::issue(&token, service, &headers, json!({ "mfa_required": false })))
 }
 
 #[utoipa::path(post, path = "/auth/mfa/recovery", tag = "identity", request_body = CodeInput, responses((status = 200, description = "Success"), (status = "4XX", body = kernel::Problem)))]
 pub(crate) async fn verify_recovery(
     State(state): State<AppState>,
     Session(session): Session,
+    headers: HeaderMap,
     Json(input): Json<CodeInput>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
@@ -214,9 +221,10 @@ pub(crate) async fn verify_recovery(
     )
     .await?;
     tx.commit().await?;
-    Ok(session_response(
+    Ok(session::issue(
         &token,
         service,
+        &headers,
         json!({ "mfa_required": false, "recovery_codes_remaining": remaining }),
     ))
 }
