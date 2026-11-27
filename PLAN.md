@@ -429,9 +429,8 @@ Secrets are files in `deploy/secrets/` (directory `0700`, root-owned), generated
 ### 8.3 Cloudflare
 
 - Tunnel ingress routes only to `app:8080`. No WARP routing or private network routes, since attackers abuse those for lateral movement.
-- Frontend served from Cloudflare Pages/Workers on `app.example.com`; a Worker route forwards `app.example.com/api/*` to the tunnel hostname, so browsers stay same-origin.
+- Frontend served from the same VPS by its own compose stack and tunnel on `app.example.com` ([`frontend-boilerplate`](https://github.com/acpdk/frontend-boilerplate)). Its Caddy joins the `backend_edge` network and proxies `/api/*` to `app:8080`, so browsers stay same-origin and no API hostname is exposed for them.
 - Tunnel ingress rules:
-  - `origin.example.com` → `app` (reachable only from the Worker, enforced with a shared header secret and Cloudflare Access service token)
   - `api.example.com` → `app`, API keys only, no cookies (enabled when third-party API access is needed)
   - `admin.example.com` → `app` behind Cloudflare Access. The app verifies the `Cf-Access-Jwt-Assertion` header on admin routes.
 - WAF managed rules, bot fight mode, and rate limiting rules at the edge as the first layer; the app's own limits are the second layer.
@@ -467,7 +466,7 @@ Secrets are files in `deploy/secrets/` (directory `0700`, root-owned), generated
 
 ### 9.2 Network and edge
 
-- Serve the API on the same origin as the frontend (`/api`), so browsers send no CORS preflight. This saves a full round trip per request. The frontend is on Cloudflare Pages/Workers and a Worker route proxies `/api/*` to the tunnel hostname.
+- Serve the API on the same origin as the frontend (`/api`), so browsers send no CORS preflight. This saves a full round trip per request. The frontend's Caddy, on the same VPS, proxies `/api/*` to `app` over the private `edge` network: one hop, no extra tunnel round trip.
 - Compression (Brotli/Zstd) happens at the edge, not in the app.
 - `ETag` + `If-None-Match` → `304` on read endpoints.
 
@@ -696,7 +695,7 @@ Status: done (128 tests). Implementation notes:
 | Personal data at rest | Per-user data keys in `vault`, crypto-shredding, `vault` backups kept 7 days |
 | Account model | Personal organization per user |
 | API origin | Browsers use same-origin `/api`; `api.example.com` reserved for API-key clients |
-| Frontend hosting | Cloudflare Pages/Workers with a Worker proxy to the tunnel |
+| Frontend hosting | Same VPS, own compose stack and tunnel; Caddy proxies `/api` to `app` over `backend_edge` |
 | Social login | Generic OIDC adapter, Google at launch |
 | Email | Resend under SCCs + DPF behind the `Mailer` trait |
 | Bot protection | Adaptive Turnstile, off until rate limits trigger |
