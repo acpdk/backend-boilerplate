@@ -13,7 +13,7 @@ use kernel::{
     token,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -23,7 +23,7 @@ use crate::{
     emails::Email,
     password::{check_policy, reject_breached},
     profile,
-    service::{Service, service},
+    service::service,
     session::{self, Authenticated, RecentAuth},
 };
 
@@ -606,10 +606,6 @@ pub(crate) async fn update_me(
     .execute(&state.db)
     .await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-pub(crate) fn session_response(token: &str, service: &Service, headers: &HeaderMap, body: Value) -> Response {
-    session::issue(token, service, headers, body)
 }
 
 #[cfg(test)]
