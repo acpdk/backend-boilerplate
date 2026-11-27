@@ -16,6 +16,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 pub use consents::has_consent;
+pub use exports::EXPORT_READY;
 
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 

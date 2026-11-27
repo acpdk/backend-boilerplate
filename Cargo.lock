@@ -2627,6 +2627,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "push"
+version = "0.1.0"
+dependencies = [
+ "audit",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.23.1",
+ "billing",
+ "identity",
+ "kernel",
+ "privacy",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tenancy",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+]
+
+[[package]]
 name = "quanta"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2887,6 +2910,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -3355,6 +3379,7 @@ dependencies = [
  "mail",
  "mimalloc",
  "privacy",
+ "push",
  "tenancy",
  "tokio",
  "tracing",

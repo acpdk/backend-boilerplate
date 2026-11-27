@@ -8,6 +8,7 @@ use identity::Identity;
 use kernel::{Config, Env, Kernel, Module, StartupError, telemetry};
 use mail::Mail;
 use privacy::Privacy;
+use push::Push;
 use tenancy::Tenancy;
 
 #[global_allocator]
@@ -54,6 +55,7 @@ fn modules() -> Vec<Box<dyn Module>> {
         Box::new(Tenancy),
         Box::new(Billing),
         Box::new(Privacy),
+        Box::new(Push),
         Box::new(Audit),
     ];
     modules.extend(app::modules());

@@ -2390,6 +2390,58 @@
         }
       }
     },
+    "/api/v1/push/device": {
+      "put": {
+        "tags": [
+          "push"
+        ],
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Registration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Registered"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "push"
+        ],
+        "operationId": "unregister",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/webhooks/paddle": {
       "post": {
         "tags": [
@@ -3093,6 +3145,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "Registration": {
+        "type": "object",
+        "required": [
+          "platform",
+          "token"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string"
+          },
+          "sandbox": {
+            "type": "boolean"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
       },
       "Request": {
         "type": "object",
