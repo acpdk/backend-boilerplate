@@ -5,7 +5,7 @@
 | Service | Setup |
 |---|---|
 | VPS | EU provider (Hetzner, OVHcloud or Scaleway), Debian 13, 2+ vCPU, 4+ GB RAM, disk encryption if offered |
-| Cloudflare | Zone for your domain, a locally managed tunnel, Access applications for `admin.` and `ssh.`, an Access service token for the frontend Worker |
+| Cloudflare | Zone for your domain, a locally managed tunnel, Access applications for `admin.` and `ssh.`. The frontend has its own tunnel and reaches `app` over the `backend_edge` network |
 | Cloudflare R2 | Bucket with EU jurisdiction, API token limited to that bucket |
 | Resend | Verified sending domain, API key, webhook to `/api/v1/webhooks/resend` (bounced, complained, suppressed) |
 | Paddle | Sandbox first, then live. API key with subscription, customer and portal permissions; notification destination to `/api/v1/webhooks/paddle` for `subscription.*` |
