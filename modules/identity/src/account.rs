@@ -19,7 +19,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    cookies,
+    binding, cookies,
     emails::Email,
     password::{check_policy, reject_breached},
     profile,
@@ -46,7 +46,7 @@ impl Event for UserRegistered {
 }
 
 fn signup_binding(headers: &HeaderMap) -> String {
-    cookies::get(headers, SIGNUP_COOKIE)
+    binding::read(headers, SIGNUP_COOKIE)
         .filter(|value| {
             value.len() == 43 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         })
@@ -265,7 +265,7 @@ pub(crate) async fn signup(
         }
     }
     tx.commit().await?;
-    Ok((StatusCode::ACCEPTED, cookies::set(SIGNUP_COOKIE, &binding, SIGNUP_MAX_AGE)).into_response())
+    Ok(binding::issue(&headers, StatusCode::ACCEPTED, SIGNUP_COOKIE, &binding, SIGNUP_MAX_AGE, json!({})))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -282,7 +282,7 @@ pub(crate) async fn verify_email(
     Json(input): Json<TokenInput>,
 ) -> Result<Response, AppError> {
     let service = service(&state)?;
-    let binding = cookies::get(&headers, SIGNUP_COOKIE).map(token::hash_token);
+    let binding = binding::read(&headers, SIGNUP_COOKIE).map(token::hash_token);
     let mut tx = state.db.begin().await?;
     let claimed = sqlx::query!(
         r#"DELETE FROM identity.tokens WHERE token_hash = $1 AND purpose = $2 AND expires_at > now()

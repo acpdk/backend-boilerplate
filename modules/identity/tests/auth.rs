@@ -538,3 +538,124 @@ async fn native_second_factor_rotates_the_bearer_token(db: PgPool) {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn native_signup_is_bound_by_a_header_instead_of_a_cookie(db: PgPool) {
+    let app = app(db).await;
+    let signup = json!({ "email": "ada@example.com", "password": PASSWORD, "name": "Ada" });
+    let created = app.native(Method::POST, "/api/v1/auth/signup", Some(signup), None).await;
+    assert_eq!(created.status, StatusCode::ACCEPTED);
+    assert!(created.cookie("__Host-signup").is_none());
+    let binding = created.body["binding"].as_str().unwrap().to_owned();
+    app.run_jobs().await;
+    let token = json!({ "token": link_token(&app, "ada@example.com") });
+
+    let verified = app
+        .native_with(
+            Method::POST,
+            "/api/v1/auth/verify-email",
+            Some(token),
+            None,
+            &[("x-client-binding", &binding)],
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK);
+    let session = bearer(&verified);
+    assert_eq!(app.native(Method::GET, "/api/v1/me", None, Some(&session)).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn native_email_confirmed_elsewhere_requires_signing_in(db: PgPool) {
+    let app = app(db).await;
+    let signup = json!({ "email": "ada@example.com", "password": PASSWORD, "name": "Ada" });
+    app.native(Method::POST, "/api/v1/auth/signup", Some(signup), None).await;
+    app.run_jobs().await;
+    let token = json!({ "token": link_token(&app, "ada@example.com") });
+    let verified = app.native(Method::POST, "/api/v1/auth/verify-email", Some(token), None).await;
+    assert_eq!(verified.status, StatusCode::OK);
+    assert_eq!(verified.body["login_required"], true);
+    assert!(verified.body.get("session_token").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+async fn native_magic_link_is_bound_to_the_requesting_app(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let requested = app
+        .native(Method::POST, "/api/v1/auth/magic-link", Some(json!({ "email": "ada@example.com" })), None)
+        .await;
+    assert_eq!(requested.status, StatusCode::ACCEPTED);
+    let binding = requested.body["binding"].as_str().unwrap().to_owned();
+    app.run_jobs().await;
+    let token = link_token(&app, "ada@example.com");
+
+    let stranger = app
+        .native_with(
+            Method::POST,
+            "/api/v1/auth/magic-link/verify",
+            Some(json!({ "token": token })),
+            None,
+            &[("x-client-binding", "not-the-binding")],
+        )
+        .await;
+    assert_eq!(stranger.status, StatusCode::UNAUTHORIZED);
+
+    let verified = app
+        .native_with(
+            Method::POST,
+            "/api/v1/auth/magic-link/verify",
+            Some(json!({ "token": token })),
+            None,
+            &[("x-client-binding", &binding)],
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK);
+    assert!(bearer(&verified).starts_with("ss_"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn browsers_keep_the_binding_in_a_cookie(db: PgPool) {
+    let app = app(db).await;
+    register(&app, "ada@example.com").await;
+    let requested = post(&app, "/auth/magic-link", json!({ "email": "ada@example.com" }), None).await;
+    assert!(requested.cookie("__Host-magic").is_some());
+    assert!(requested.body.get("binding").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+async fn native_oidc_start_returns_the_binding_and_the_same_redirect(db: PgPool) {
+    let mut env = ENV.to_vec();
+    env.extend([
+        ("IDENTITY_OIDC_PROVIDERS", "google"),
+        ("IDENTITY_OIDC_GOOGLE_CLIENT_ID", "client-1"),
+        ("IDENTITY_OIDC_GOOGLE_CLIENT_SECRET", "secret"),
+    ]);
+    let app = testing::app(db, vec![Box::new(Identity)], &env).await;
+    let started = app.native(Method::POST, "/api/v1/auth/oidc/google/start", Some(json!({})), None).await;
+    assert_eq!(started.status, StatusCode::OK);
+    assert!(started.cookie("__Host-oidc").is_none());
+    assert_eq!(started.body["binding"].as_str().unwrap().len(), 43);
+    let url = url::Url::parse(started.body["url"].as_str().unwrap()).unwrap();
+    let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(params["redirect_uri"], "https://app.example.com/auth/callback/google");
+
+    let finish = json!({ "code": "abc", "state": params["state"] });
+    let unbound = app
+        .native_with(
+            Method::POST,
+            "/api/v1/auth/oidc/google/finish",
+            Some(finish),
+            None,
+            &[("x-client-binding", "wrong")],
+        )
+        .await;
+    assert_eq!(unbound.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn android_passkey_origins_are_configurable(db: PgPool) {
+    let mut env = ENV.to_vec();
+    env.push(("IDENTITY_ANDROID_APK_KEY_HASHES", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+    let app = testing::app(db, vec![Box::new(Identity)], &env).await;
+    assert_eq!(get(&app, "/auth/providers", None).await.status, StatusCode::OK);
+}

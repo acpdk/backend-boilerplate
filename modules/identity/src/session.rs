@@ -146,14 +146,14 @@ fn set_cookie(
 }
 
 pub(crate) fn issue(token: &str, service: &Service, headers: &HeaderMap, mut body: Value) -> Response {
-    if wants_bearer(headers) {
+    if is_native(headers) {
         body["session_token"] = Value::String(format!("{BEARER_PREFIX}{token}"));
         return Json(body).into_response();
     }
     (set_cookie(token, service), Json(body)).into_response()
 }
 
-fn wants_bearer(headers: &HeaderMap) -> bool {
+pub(crate) fn is_native(headers: &HeaderMap) -> bool {
     headers.get(TRANSPORT_HEADER).is_some_and(|value| value == "bearer")
         && !headers.contains_key("sec-fetch-site")
         && !headers.contains_key(header::ORIGIN)
@@ -367,14 +367,11 @@ mod tests {
 
     #[test]
     fn bearer_transport_is_only_for_clients_without_browser_headers() {
-        assert!(wants_bearer(&headers(&[(TRANSPORT_HEADER, "bearer")])));
-        assert!(!wants_bearer(&headers(&[])));
-        assert!(!wants_bearer(&headers(&[(TRANSPORT_HEADER, "cookie")])));
-        assert!(!wants_bearer(&headers(&[(TRANSPORT_HEADER, "bearer"), ("sec-fetch-site", "same-origin")])));
-        assert!(!wants_bearer(&headers(&[
-            (TRANSPORT_HEADER, "bearer"),
-            ("origin", "https://app.example.com")
-        ])));
+        assert!(is_native(&headers(&[(TRANSPORT_HEADER, "bearer")])));
+        assert!(!is_native(&headers(&[])));
+        assert!(!is_native(&headers(&[(TRANSPORT_HEADER, "cookie")])));
+        assert!(!is_native(&headers(&[(TRANSPORT_HEADER, "bearer"), ("sec-fetch-site", "same-origin")])));
+        assert!(!is_native(&headers(&[(TRANSPORT_HEADER, "bearer"), ("origin", "https://app.example.com")])));
     }
 
     #[test]

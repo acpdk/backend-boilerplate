@@ -1,4 +1,5 @@
 mod account;
+mod binding;
 mod cookies;
 mod data;
 mod emails;

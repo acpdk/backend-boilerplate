@@ -169,6 +169,17 @@ impl TestApp {
         body: Option<Value>,
         bearer: Option<&str>,
     ) -> TestResponse {
+        self.native_with(method, path, body, bearer, &[]).await
+    }
+
+    pub async fn native_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        bearer: Option<&str>,
+        headers: &[(&str, &str)],
+    ) -> TestResponse {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
@@ -176,6 +187,9 @@ impl TestApp {
             .header("x-session-transport", "bearer");
         if let Some(token) = bearer {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
         }
         self.dispatch(builder, body).await
     }

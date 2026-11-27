@@ -255,6 +255,7 @@ Defense in depth on top of application checks:
 
 - 256-bit random opaque token in cookie `__Host-session` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`).
 - Native apps get the same token as `Authorization: Bearer ss_<token>`: they ask for it with `x-session-transport: bearer`, and the server honours that only for requests without `Origin` and `Sec-Fetch-Site`, so browsers always get the `HttpOnly` cookie. Without cookies there is nothing for CSRF to abuse; the CSRF guard ignores those requests.
+- Ceremonies bound to the requesting browser by a cookie (sign-up confirmation, magic link, OIDC) return the binding in the body to native clients, which send it back in `x-client-binding`; the header is ignored on browser requests. Android passkeys add `android:apk-key-hash:` origins from `IDENTITY_ANDROID_APK_KEY_HASHES`.
 - The database stores only `SHA-256(token)`; resolved sessions are cached in `moka` for 30 s and invalidated by `NOTIFY` on revoke.
 - Idle timeout 7 days, absolute timeout 30 days, both configurable.
 - The token rotates on login, MFA step-up and permission changes.

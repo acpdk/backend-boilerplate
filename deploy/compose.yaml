@@ -22,6 +22,7 @@ x-app-env: &app-env
   APP_BLIND_INDEX_KEY_FILE: /run/secrets/blind_index_key
   IDENTITY_PASSWORD_PEPPER_FILE: /run/secrets/password_pepper
   IDENTITY_TURNSTILE_SECRET_FILE: /run/secrets/turnstile_secret
+  IDENTITY_ANDROID_APK_KEY_HASHES: ${IDENTITY_ANDROID_APK_KEY_HASHES:-}
   MAIL_FROM: ${MAIL_FROM:?}
   RESEND_API_KEY_FILE: /run/secrets/resend_api_key
   RESEND_WEBHOOK_SECRET_FILE: /run/secrets/resend_webhook_secret

@@ -83,7 +83,10 @@ impl Service {
         )?;
         let breach_check =
             if env.or("IDENTITY_BREACH_CHECK", true)? { Some(Outbound::new(&[HIBP_HOST])?) } else { None };
+        let android: String = env.or("IDENTITY_ANDROID_APK_KEY_HASHES", String::new())?;
+        let android = android_origins(&android)?;
         let webauthn = WebauthnBuilder::new(&rp_id, &origin_url)
+            .map(|builder| android.iter().fold(builder, WebauthnBuilder::append_allowed_origin))
             .and_then(|builder| builder.rp_name(&product).build())
             .map_err(|_| kernel::ConfigError::Invalid("APP_PUBLIC_ORIGIN"))?;
         let minutes = |n: u64| Duration::from_secs(n * 60);
@@ -236,4 +239,36 @@ impl Service {
 
 pub(crate) fn service(state: &AppState) -> Result<&Arc<Service>, AppError> {
     state.service::<Arc<Service>>()
+}
+
+fn android_origins(hashes: &str) -> Result<Vec<Url>, kernel::ConfigError> {
+    hashes
+        .split(',')
+        .map(str::trim)
+        .filter(|hash| !hash.is_empty())
+        .map(|hash| {
+            let valid =
+                hash.len() == 43 && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            valid
+                .then(|| Url::parse(&format!("android:apk-key-hash:{hash}")).ok())
+                .flatten()
+                .ok_or(kernel::ConfigError::Invalid("IDENTITY_ANDROID_APK_KEY_HASHES"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_origins_accept_sha256_hashes_only() {
+        let hash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let origins = android_origins(&format!(" {hash} ,,")).unwrap();
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[0].as_str(), format!("android:apk-key-hash:{hash}"));
+        assert_eq!(android_origins("").unwrap(), Vec::<Url>::new());
+        assert!(android_origins("short").is_err());
+        assert!(android_origins(&format!("{hash}=")).is_err());
+    }
 }
