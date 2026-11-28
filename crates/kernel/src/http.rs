@@ -166,6 +166,7 @@ pub fn router(state: AppState, modules: &[Box<dyn Module>]) -> Router {
         .layer(header_layer(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(header_layer(header::REFERRER_POLICY, "no-referrer"))
         .layer(header_layer(header::CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"))
+        .layer(header_layer(X_ROBOTS_TAG, "noindex, nofollow, noarchive"))
         .layer(middleware::from_fn_with_state(state.clone(), csrf_guard));
     Router::new()
         .route("/livez", get(|| async { StatusCode::NO_CONTENT }))
@@ -176,6 +177,9 @@ pub fn router(state: AppState, modules: &[Box<dyn Module>]) -> Router {
         .layer(middleware)
         .with_state(state)
 }
+
+/// No API response (JSON, `openapi.json`, problems, admin) belongs in a search index.
+const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
 fn header_layer(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
     SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
