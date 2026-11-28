@@ -396,6 +396,7 @@ Driven by OWASP A03:2025 and the August 2026 `arrayref` / `proc-macro1` crates.i
 
 - `Cache-Control: no-store` on authenticated responses.
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and a restrictive CSP on any HTML (emails, download pages).
+- `X-Robots-Tag: noindex, nofollow, noarchive` on every response; the API is never indexed.
 - HSTS with preload, set at Cloudflare.
 - Strict JSON parsing: unknown fields rejected on input DTOs.
 - Upload endpoints (if a product adds them) stream with size limits and content sniffing.

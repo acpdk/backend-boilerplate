@@ -4,6 +4,9 @@ All notable changes to the kernel contract and core modules. Breaking changes in
 
 ## Unreleased
 
+Robots:
+- Every response carries `X-Robots-Tag: noindex, nofollow, noarchive`, so no API response (`openapi.json`, problems, admin routes) can end up in a search index if a URL leaks. The browser-facing `robots.txt` lives in `frontend-boilerplate`, which fronts `/api`.
+
 Push notifications:
 - New `push` module: device registration per session (`PUT`/`DELETE /push/device`), encrypted tokens, delivery jobs to APNs (token auth, HTTP/2) and FCM HTTP v1, removal of tokens reported as gone, and its `PersonalData` declaration.
 - `kernel::Notification` is the event modules publish to notify a person; `privacy` publishes `privacy.export_ready`.
