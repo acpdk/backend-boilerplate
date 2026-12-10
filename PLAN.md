@@ -677,7 +677,7 @@ Status: done (128 tests). Implementation notes:
   - Served at `/api/v1/openapi.json` and committed as `openapi.json`.
   - CI fails when the committed file is stale and checks that `openapi-typescript` generates types from it.
   - Breaking-change detection against `main` is left for when a stable API exists.
-- Property tests (proptest) replace a nightly cargo-fuzz setup. They run on every push, against every parser and verifier that reads external input.
+- Property tests (proptest) replace a nightly cargo-fuzz setup. They run on every pull request and in the merge queue, against every parser and verifier that reads external input.
 - Latency budget: the `performance` CI job runs `scripts/latency-budget.sh` (oha, 50 connections, p99 at most 20 ms on shared runners). Local release measurement on 4 vCPU, with load generator, server and Postgres on the same host:
 
   | Route | 1 connection p99 | 50 connections p99 | Throughput at 50 connections |
