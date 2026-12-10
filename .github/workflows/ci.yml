@@ -144,6 +144,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Updated by hand: Dependabot does not track this release.
       - name: Install gitleaks
         env:
           VERSION: 8.30.1

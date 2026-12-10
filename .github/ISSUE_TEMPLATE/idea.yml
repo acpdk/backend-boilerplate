@@ -1,6 +1,6 @@
 name: Idea or design feedback
 description: A proposal, or criticism of the design or the code.
-labels: [design]
+labels: [enhancement]
 body:
   - type: textarea
     id: idea
