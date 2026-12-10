@@ -33,10 +33,10 @@ pub use session::{Authenticated, RecentAuth, Session, SessionUser};
 #[doc(hidden)]
 pub mod fuzzing {
     pub fn app_attest(attestation: &[u8]) {
-        // The app and time of the seed in `fuzz/seeds/app_attest`, so mutations of it reach every check.
+        // The app, challenge and time of the seed in `fuzz/seeds/app_attest`, so mutations of it reach every check.
         let app_id = "6MURL8TA57.de.vincent-haupert.apple-appattest-poc".to_owned();
         if let Some(verifier) = crate::app_attest::AppAttest::new(&[app_id], true) {
-            verifier.verify(attestation, "challenge", 1_611_404_013);
+            verifier.verify(attestation, "wurzelpfropf", 1_611_404_013);
         }
     }
 

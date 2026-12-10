@@ -230,7 +230,9 @@ CI runs in two tiers on GitHub-hosted runners. Every job is a required check on 
 | `ci-fast` | every pull request to `main` and the merge queue | format, Clippy, tests, migrations, the SQLx cache and the OpenAPI document (`check`), and gitleaks over the history (`secrets`) |
 | `ci-full` | every pull request to `main`, the merge queue and every night | `cargo deny`, `cargo audit`, `cargo vet` and `zizmor`, line coverage with a floor of 80% (`coverage`), the fuzz targets (`fuzz`, 30 s each, 5 min at night), the latency budget, and the container images |
 
-`scripts/ci.sh` runs locally what CI runs without Docker, except `zizmor` and the fuzz targets. `scripts/fuzz.sh` runs those with a nightly toolchain and `cargo-fuzz`; `FUZZ_SECONDS` sets the time per target. The targets live in `fuzz/` and cover the parsers that read untrusted input: App Attest objects, ID token claims and the mail and billing webhook signatures. A crash leaves its input in `fuzz/artifacts`; fix it in a pull request that adds the input to `fuzz/seeds`. It needs the environment above, a running PostgreSQL, `sqlx-cli`, `cargo-llvm-cov`, `cargo-deny`, `cargo-audit`, `cargo-vet` and Node.
+`scripts/ci.sh` runs locally what CI runs without Docker, except `zizmor` and the fuzz targets. It needs the environment above, a running PostgreSQL, `sqlx-cli`, `cargo-llvm-cov`, `cargo-deny`, `cargo-audit`, `cargo-vet` and Node.
+
+`scripts/fuzz.sh` runs the fuzz targets with a nightly toolchain and `cargo-fuzz`; `FUZZ_SECONDS` sets the time per target. The targets live in `fuzz/` and cover the parsers that read untrusted input: App Attest objects, ID token claims and the mail and billing webhook signatures. A crash leaves its input in `fuzz/artifacts`, which CI uploads as an artifact; fix it in a pull request that adds the input to `fuzz/seeds`.
 
 The nightly run checks `main` against new advisories and base images even when nothing changed.
 
