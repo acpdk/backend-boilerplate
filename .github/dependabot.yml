@@ -1,5 +1,6 @@
-# Version updates. A new release waits two weeks (two months for a major one)
-# before Dependabot proposes it, so a compromised release is likely caught first.
+# Version updates. A new release waits two weeks before Dependabot proposes it
+# (two months for a major version of a package), so a compromised release is
+# likely caught first.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -18,7 +19,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
-      semver-major-days: 60
     groups:
       docker:
         patterns: ["*"]
@@ -28,7 +28,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
-      semver-major-days: 60
     groups:
       docker-compose:
         patterns: ["*"]
@@ -38,7 +37,6 @@ updates:
       interval: monthly
     cooldown:
       default-days: 14
-      semver-major-days: 60
     groups:
       github-actions:
         patterns: ["*"]
