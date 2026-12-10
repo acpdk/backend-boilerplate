@@ -228,7 +228,9 @@ CI runs in two tiers on GitHub-hosted runners. Every job is a required check on 
 | Tier | When | What it runs |
 |------|------|--------------|
 | `ci-fast` | every pull request to `main` and the merge queue | format, Clippy, tests, migrations, the SQLx cache and the OpenAPI document (`check`), and gitleaks over the history (`secrets`) |
-| `ci-full` | every pull request to `main`, the merge queue and every night | `cargo deny`, `cargo audit`, `cargo vet` and `zizmor`, the latency budget, and the container images |
+| `ci-full` | every pull request to `main`, the merge queue and every night | `cargo deny`, `cargo audit`, `cargo vet` and `zizmor`, line coverage with a floor of 80% (`coverage`), the latency budget, and the container images |
+
+`scripts/ci.sh` runs locally what CI runs without Docker, except `zizmor`. It needs the environment above, a running PostgreSQL, `sqlx-cli`, `cargo-llvm-cov`, `cargo-deny`, `cargo-audit`, `cargo-vet` and Node.
 
 The nightly run checks `main` against new advisories and base images even when nothing changed.
 

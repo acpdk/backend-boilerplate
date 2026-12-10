@@ -9,8 +9,6 @@ The phases are those of making the four boilerplates public: **2** (CI in tiers 
 | Debt | Class | Why | Phase |
 |------|-------|-----|-------|
 | No merge queue | Minor | A pull request is tested on its own branch, not on top of the latest `main`, so two pull requests that pass alone can break `main` together | 2: turn on the merge queue in the `main` ruleset; both tiers already run on `merge_group` |
-| No coverage threshold | Minor | A change can drop tests without failing CI | 2 |
-| No single local command reproduces CI | Minor | Each job's steps must be run by hand | 2 |
 | Parsers of untrusted input have property tests (`proptest`) but no fuzz targets | Minor | Inputs outside the generated shapes are not explored | 3: `cargo fuzz` targets in `ci-full` and `nightly` |
 | No check of the public API between versions | Minor | A breaking change to what projects build on can merge unnoticed | 3: `cargo semver-checks` |
 | No release tags or release notes per version | Minor | Projects built on the template cannot pin or compare versions | 3: `v0.1.0` with its notes in `CHANGELOG.md` |
