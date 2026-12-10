@@ -685,7 +685,7 @@ Status: done (128 tests). Implementation notes:
   | `/livez` | 0.10 ms | 1.5 ms | 130k req/s |
   | `/readyz` (DB) | 0.53 ms | 5.9 ms | 15.6k req/s |
   | `/api/v1/me` (session, DB, decryption) | 0.79 ms | 7.0 ms | 11k req/s |
-- `modules/_template` is a complete module compiled and tested by CI. The guides live in `docs/`: modules, upgrading, deployment, incident response and legal outlines. `SECURITY.md` and `.well-known/security.txt` are templates to fill in.
+- `modules/_template` is a complete module compiled and tested by CI. The guides live in `docs/`: modules, upgrading, deployment, incident response and legal outlines. `docs/security-policy.md` and `.well-known/security.txt` are templates to fill in; the root `SECURITY.md` is the policy of the template itself.
 - DBSC is deferred. The W3C draft changed its headers and JWT format between origin trials in 2025-2026, and it cannot be verified without a Chrome build that supports it. Revisit when the specification reaches Candidate Recommendation; sessions already rotate, expire and alert on new networks.
 
 ---

@@ -1,0 +1,42 @@
+# Version updates. A new release waits two weeks before Dependabot proposes it
+# (two months for a major version of a package), so a compromised release is
+# likely caught first.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+      semver-major-days: 60
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories: ["/", "/deploy/postgres"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      docker:
+        patterns: ["*"]
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      docker-compose:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns: ["*"]
