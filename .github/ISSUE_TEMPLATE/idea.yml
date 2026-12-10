@@ -1,0 +1,11 @@
+name: Idea or design feedback
+description: A proposal, or criticism of the design or the code.
+labels: [design]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposal or criticism
+      description: Point to the code or the section of PLAN.md or docs/debt.md it concerns.
+    validations:
+      required: true
