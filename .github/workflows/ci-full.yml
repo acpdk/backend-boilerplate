@@ -99,3 +99,34 @@ jobs:
           context: deploy/postgres
           push: false
           tags: backend-postgres:ci
+
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      APP_ENV: test
+      APP_PUBLIC_ORIGIN: http://localhost
+      APP_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      APP_MASTER_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+      APP_BLIND_INDEX_KEY: "0000000000000000000000000000000000000000000000000000000000000002"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - run: scripts/coverage.sh
