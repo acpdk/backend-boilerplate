@@ -14,7 +14,7 @@ RUN --network=none \
     cargo build --release --locked --offline -p server \
     && cp target/release/server /server
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /server /server
 USER nonroot
 EXPOSE 8080 9090
