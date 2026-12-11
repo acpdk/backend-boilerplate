@@ -131,6 +131,11 @@ fn decode_segment<T: DeserializeOwned>(jwt: &str, index: usize) -> Option<T> {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(segment).ok()?).ok()
 }
 
+#[cfg(fuzzing)]
+pub(crate) fn fuzz_claims(id_token: &str) {
+    let _ = decode_segment::<Claims>(id_token, 1);
+}
+
 pub(crate) fn validate(
     provider: &Provider,
     id_token: &str,

@@ -28,6 +28,23 @@ pub use account::{UserRegistered, normalize_email};
 pub use profile::{UserProfile, find_user, find_users};
 pub use session::{Authenticated, RecentAuth, Session, SessionUser};
 
+/// Entry points for the targets in `fuzz/`, built only by `cargo fuzz`.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn app_attest(attestation: &[u8]) {
+        // The app, challenge and time of the seed in `fuzz/seeds/app_attest`, so mutations of it reach every check.
+        let app_id = "6MURL8TA57.de.vincent-haupert.apple-appattest-poc".to_owned();
+        if let Some(verifier) = crate::app_attest::AppAttest::new(&[app_id], true) {
+            verifier.verify(attestation, "wurzelpfropf", 1_611_404_013);
+        }
+    }
+
+    pub fn id_token(token: &str) {
+        crate::oidc::fuzz_claims(token);
+    }
+}
+
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug)]

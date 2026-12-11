@@ -9,6 +9,7 @@ The phases are those of making the four boilerplates public: **2** (CI in tiers 
 | Debt | Class | Why | Phase |
 |------|-------|-----|-------|
 | No merge queue | Minor | A pull request is tested on its own branch, not on top of the latest `main`, so two pull requests that pass alone can break `main` together | 2: turn on the merge queue in the `main` ruleset; both tiers already run on `merge_group` |
-| Parsers of untrusted input have property tests (`proptest`) but no fuzz targets | Minor | Inputs outside the generated shapes are not explored | 3: `cargo fuzz` targets in `ci-full` and `nightly` |
+| The `fuzz` job is not a required check, and its own lockfile is not checked by `cargo deny`, `cargo audit` or `cargo vet` | Minor | Adding a required check is a change to the `main` ruleset, so a break in the fuzz targets can merge; the fuzz workspace only builds test binaries that never ship, and Dependabot keeps its lockfile up to date | 3: make `fuzz` required and run the dependency checks on `fuzz/Cargo.lock` |
+| The fuzz corpus starts from the seeds on every run | Minor | Each run explores from scratch, so the nightly run finds less than one that kept its corpus | 3: cache `fuzz/corpus` between runs |
 | No check of the public API between versions | Minor | A breaking change to what projects build on can merge unnoticed | 3: `cargo semver-checks` |
 | No release tags or release notes per version | Minor | Projects built on the template cannot pin or compare versions | 3: `v0.1.0` with its notes in `CHANGELOG.md` |

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "modules/*", "app", "server"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -60,6 +61,7 @@ uuid = { version = "1.29.3", features = ["v7", "serde"] }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
