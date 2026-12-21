@@ -15,7 +15,7 @@ written by models, so the most useful contributions are:
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-This runs format, lint and tests (with `SQLX_OFFLINE=true`, as in the [README](README.md#development)). Run `cargo deny check && cargo audit && cargo vet` too when the change adds or updates a dependency.
+This runs format, lint and tests (with `SQLX_OFFLINE=true`, as in the [README](README.md#development)). Run `cargo deny check && cargo audit && cargo vet` too when the change adds or updates a dependency, and `scripts/semver.sh` when it changes a public item of the kernel or a module. A breaking change raises the workspace `version` and adds a migration note to `CHANGELOG.md`.
 
 - One goal per pull request, kept small, with its own documentation updated.
 - Code a person can follow: clear names, short functions, a simple structure
