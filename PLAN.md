@@ -591,7 +591,7 @@ Status: done. 69 tests across the workspace, and every module test runs under th
 - API keys have the form `sk_<org>_<secret>`; the embedded org id lets RLS scope the lookup before authentication.
 - Deferred: device-bound passkey attestation for admin roles (phase 6), lockout notification email (phase 3, with templates), TOTP secret encryption (phase 5), OpenAPI annotations (phase 6).
 - Production refuses to start without a real mailer, so the first production deploy follows phase 3.
-- `RUSTSEC-2023-0071` (`rsa`, pulled in by `webauthn-rs`) is ignored with a recorded reason: only public-key verification is used, and the Marvin attack targets private-key operations.
+- `RUSTSEC-2023-0071` (`rsa`, pulled in by `webauthn-rs`) was ignored with a recorded reason, since only public-key verification is used and the Marvin attack targets private-key operations. The ignore was lifted when webauthn-rs 0.6.3 moved to the fixed rsa 0.10.0.
 
 ### Phase 3 — Mail
 - Resend mailer, askama templates, locales, suppression list, Svix webhooks

@@ -40,7 +40,7 @@ sha2 = "0.11.1"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 totp-rs = { version = "6.0.0", features = ["otpauth"] }
-webauthn-rs = "0.6.2"
+webauthn-rs = "0.6.3"
 x509-parser = "0.18.1"
 metrics = "0.25.1"
 metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
