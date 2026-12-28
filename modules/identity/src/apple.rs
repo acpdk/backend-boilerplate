@@ -17,7 +17,7 @@ pub(crate) const AUTH_URL: &str = "https://appleid.apple.com/auth/authorize";
 pub(crate) const TOKEN_URL: &str = "https://appleid.apple.com/auth/token";
 pub(crate) const REVOKE_URL: &str = "https://appleid.apple.com/auth/revoke";
 const LIFETIME_SECS: u64 = 300;
-const MAX_NAME: usize = 200;
+const MAX_NAME: usize = 100;
 
 #[derive(Debug)]
 pub(crate) enum ClientSecret {
@@ -86,9 +86,14 @@ struct Name {
 
 pub(crate) fn full_name(user: &str) -> Option<String> {
     let name = serde_json::from_str::<User>(user).ok()?.name?;
-    let full = [name.first_name, name.last_name].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    let full = full.trim();
-    (!full.is_empty()).then(|| full.chars().take(MAX_NAME).collect())
+    tidy_name(&[name.first_name, name.last_name].into_iter().flatten().collect::<Vec<_>>().join(" "))
+}
+
+/// A display name from a provider, without control characters and cut to the profile limit.
+pub(crate) fn tidy_name(raw: &str) -> Option<String> {
+    let clean: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.chars().take(MAX_NAME).collect())
 }
 
 #[cfg(test)]
@@ -128,6 +133,7 @@ mod tests {
         assert_eq!(full_name(r#"{"name":{"firstName":"Ada"}}"#).as_deref(), Some("Ada"));
         assert_eq!(full_name(r#"{"email":"a@b.c"}"#), None);
         assert_eq!(full_name("not json"), None);
+        assert_eq!(full_name(r#"{"name":{"firstName":"A\u0000da\n"}}"#).as_deref(), Some("Ada"));
         assert_eq!(
             full_name(&format!(r#"{{"name":{{"firstName":"{}"}}}}"#, "a".repeat(500))).map(|name| name.len()),
             Some(MAX_NAME)

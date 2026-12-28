@@ -395,7 +395,7 @@ pub(crate) async fn finish(
     let id_token = tokens["id_token"].as_str().ok_or(AppError::Unauthenticated)?;
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let claims = validate(provider, id_token, &ceremony.nonce, now, &client_id)?;
-    let name = input.name.filter(|_| input.native).or(ceremony.name);
+    let name = input.name.filter(|_| input.native).and_then(|name| apple::tidy_name(&name)).or(ceremony.name);
     let user_id = resolve(&state, provider, &claims, row.user_id, name.as_deref()).await?;
     if let (Some(refresh), Some(_)) = (tokens["refresh_token"].as_str(), provider.revoke_url) {
         let sealed = state.vault()?.encrypt(user_id, REFRESH, refresh).await?;
