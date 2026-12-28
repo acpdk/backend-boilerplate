@@ -396,6 +396,7 @@ Driven by OWASP A03:2025 and the August 2026 `arrayref` / `proc-macro1` crates.i
 
 - `Cache-Control: no-store` on authenticated responses.
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and a restrictive CSP on any HTML (emails, download pages).
+- `X-Robots-Tag: noindex, nofollow, noarchive` on every response; the API is never indexed.
 - HSTS with preload, set at Cloudflare.
 - Strict JSON parsing: unknown fields rejected on input DTOs.
 - Upload endpoints (if a product adds them) stream with size limits and content sniffing.
@@ -676,7 +677,7 @@ Status: done (128 tests). Implementation notes:
   - Served at `/api/v1/openapi.json` and committed as `openapi.json`.
   - CI fails when the committed file is stale and checks that `openapi-typescript` generates types from it.
   - Breaking-change detection against `main` is left for when a stable API exists.
-- Property tests (proptest) replace a nightly cargo-fuzz setup. They run on every push, against every parser and verifier that reads external input.
+- Property tests (proptest) replace a nightly cargo-fuzz setup. They run on every pull request and in the merge queue, against every parser and verifier that reads external input.
 - Latency budget: the `performance` CI job runs `scripts/latency-budget.sh` (oha, 50 connections, p99 at most 20 ms on shared runners). Local release measurement on 4 vCPU, with load generator, server and Postgres on the same host:
 
   | Route | 1 connection p99 | 50 connections p99 | Throughput at 50 connections |
@@ -684,7 +685,7 @@ Status: done (128 tests). Implementation notes:
   | `/livez` | 0.10 ms | 1.5 ms | 130k req/s |
   | `/readyz` (DB) | 0.53 ms | 5.9 ms | 15.6k req/s |
   | `/api/v1/me` (session, DB, decryption) | 0.79 ms | 7.0 ms | 11k req/s |
-- `modules/_template` is a complete module compiled and tested by CI. The guides live in `docs/`: modules, upgrading, deployment, incident response and legal outlines. `SECURITY.md` and `.well-known/security.txt` are templates to fill in.
+- `modules/_template` is a complete module compiled and tested by CI. The guides live in `docs/`: modules, upgrading, deployment, incident response and legal outlines. `docs/security-policy.md` and `.well-known/security.txt` are templates to fill in; the root `SECURITY.md` is the policy of the template itself.
 - DBSC is deferred. The W3C draft changed its headers and JWT format between origin trials in 2025-2026, and it cannot be verified without a Chrome build that supports it. Revisit when the specification reaches Candidate Recommendation; sessions already rotate, expire and alert on new networks.
 
 ---

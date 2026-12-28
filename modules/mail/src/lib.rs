@@ -14,6 +14,16 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub use suppression::is_suppressed;
 
+/// Entry points for the targets in `fuzz/`, built only by `cargo fuzz`.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn webhook(id: &str, timestamp: &str, signatures: &str, body: &[u8]) {
+        let secret = kernel::Secret::new("whsec_c2VjcmV0".to_owned());
+        crate::webhook::verify(&secret, id, timestamp, signatures, body, 1_700_000_000);
+    }
+}
+
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug)]

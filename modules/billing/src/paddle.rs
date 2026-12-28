@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 pub(crate) const LIVE_HOST: &str = "api.paddle.com";
 pub(crate) const SANDBOX_HOST: &str = "sandbox-api.paddle.com";
-const TOLERANCE_SECS: i64 = 60;
+const TOLERANCE_SECS: u64 = 60;
 
 #[derive(Debug)]
 pub(crate) struct Paddle {
@@ -129,7 +129,7 @@ pub(crate) fn verify(secret: &Secret, header: &str, body: &[u8], now: i64) -> bo
     let Some(timestamp) = timestamp else {
         return false;
     };
-    if timestamp.parse::<i64>().map_or(true, |sent| (now - sent).abs() > TOLERANCE_SECS) {
+    if timestamp.parse::<i64>().map_or(true, |sent| now.abs_diff(sent) > TOLERANCE_SECS) {
         return false;
     }
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.expose().as_bytes()) else {
@@ -160,6 +160,13 @@ mod tests {
         fn forged_headers_never_verify(header in ".{0,300}", body in proptest::collection::vec(proptest::num::u8::ANY, 0..256)) {
             proptest::prop_assert!(!verify(&Secret::new("pdl_ntfset_test".into()), &header, &body, 1_700_000_000));
         }
+    }
+
+    #[test]
+    fn rejects_extreme_timestamps_without_overflow() {
+        let secret = Secret::new("pdl_ntfset_test".into());
+        assert!(!verify(&secret, &format!("ts={}", i64::MIN), b"", 1_700_000_000));
+        assert!(!verify(&secret, &format!("ts={}", i64::MAX), b"", -1_700_000_000));
     }
 
     #[test]

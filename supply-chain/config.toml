@@ -328,7 +328,7 @@ version = "1.0.19"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.either]]
@@ -456,7 +456,7 @@ version = "0.13.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.http]]
-version = "1.5.0"
+version = "1.6.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.http-body]]
@@ -680,15 +680,15 @@ version = "2.8.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.metrics]]
-version = "0.24.6"
+version = "0.25.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.metrics-exporter-prometheus]]
-version = "0.18.3"
+version = "0.19.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.metrics-util]]
-version = "0.20.4"
+version = "0.21.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.mimalloc]]
@@ -744,7 +744,7 @@ version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.p521]]
-version = "0.14.0"
+version = "0.14.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.parking_lot]]
@@ -776,7 +776,7 @@ version = "0.6.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.pin-project-lite]]
-version = "0.2.18"
+version = "0.2.19"
 criteria = "safe-to-deploy"
 
 [[exemptions.pkcs1]]
@@ -844,15 +844,7 @@ version = "0.11.19"
 criteria = "safe-to-deploy"
 
 [[exemptions.r-efi]]
-version = "5.3.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.r-efi]]
 version = "6.0.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.rand]]
-version = "0.9.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.rand]]
@@ -872,7 +864,7 @@ version = "0.5.0"
 criteria = "safe-to-run"
 
 [[exemptions.rand_xoshiro]]
-version = "0.7.0"
+version = "0.8.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.rapidhash]]
@@ -1012,19 +1004,19 @@ version = "2.17.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_core]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_derive]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
-version = "1.0.154"
+version = "1.0.157"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_path_to_error]]
@@ -1056,7 +1048,7 @@ version = "0.11.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.sha2]]
-version = "0.11.1"
+version = "0.11.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.signal-hook-registry]]
@@ -1072,7 +1064,7 @@ version = "1.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.sketches-ddsketch]]
-version = "0.3.2"
+version = "0.4.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.slab]]

@@ -19,6 +19,16 @@ use uuid::Uuid;
 pub use plans::{Catalog, Entitlements, Plan};
 pub use sync::SubscriptionChanged;
 
+/// Entry points for the targets in `fuzz/`, built only by `cargo fuzz`.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn webhook(header: &str, body: &[u8]) {
+        let secret = kernel::Secret::new("secret".to_owned());
+        crate::paddle::verify(&secret, header, body, 1_700_000_000);
+    }
+}
+
 pub const BILLING_READ: Permission = Permission("billing.read");
 pub const BILLING_MANAGE: Permission = Permission("billing.manage");
 

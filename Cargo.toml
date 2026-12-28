@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "modules/*", "app", "server"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,8 +42,8 @@ time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 totp-rs = { version = "6.0.0", features = ["otpauth"] }
 webauthn-rs = "0.6.2"
 x509-parser = "0.18.1"
-metrics = "0.24.6"
-metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
+metrics = "0.25.1"
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
 mimalloc = "0.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -60,6 +61,7 @@ uuid = { version = "1.29.3", features = ["v7", "serde"] }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

@@ -1,4 +1,4 @@
-FROM rust:1.100-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2 AS build
+FROM rust:1.100-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
 ARG TARGET_CPU=x86-64-v2
 ENV RUSTUP_TOOLCHAIN=1.100.0 \
     SQLX_OFFLINE=true \
@@ -14,7 +14,7 @@ RUN --network=none \
     cargo build --release --locked --offline -p server \
     && cp target/release/server /server
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /server /server
 USER nonroot
 EXPOSE 8080 9090

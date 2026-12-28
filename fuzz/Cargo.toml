@@ -1,0 +1,47 @@
+[package]
+name = "backend-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own: cargo fuzz needs nightly and stays out of the main
+# build. Run with `scripts/fuzz.sh`.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.12"
+billing = { path = "../modules/billing" }
+identity = { path = "../modules/identity" }
+mail = { path = "../modules/mail" }
+
+[[bin]]
+name = "app_attest"
+path = "fuzz_targets/app_attest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "id_token"
+path = "fuzz_targets/id_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mail_webhook"
+path = "fuzz_targets/mail_webhook.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "paddle_webhook"
+path = "fuzz_targets/paddle_webhook.rs"
+test = false
+doc = false
+bench = false

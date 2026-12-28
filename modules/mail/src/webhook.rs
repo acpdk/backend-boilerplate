@@ -11,7 +11,7 @@ use sha2::Sha256;
 
 use crate::{service, suppression::suppress};
 
-const TOLERANCE_SECS: i64 = 300;
+const TOLERANCE_SECS: u64 = 300;
 
 pub(crate) fn verify(
     secret: &Secret,
@@ -27,7 +27,7 @@ pub(crate) fn verify(
     let Ok(sent) = timestamp.parse::<i64>() else {
         return false;
     };
-    if (now - sent).abs() > TOLERANCE_SECS {
+    if now.abs_diff(sent) > TOLERANCE_SECS {
         return false;
     }
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(&key) else {
@@ -127,6 +127,13 @@ mod tests {
             let secret = Secret::new(format!("whsec_{}", STANDARD.encode(b"0123456789abcdef0123456789abcdef")));
             proptest::prop_assert!(!verify(&secret, &id, &timestamp, &signatures, &body, 1_700_000_000));
         }
+    }
+
+    #[test]
+    fn rejects_extreme_timestamps_without_overflow() {
+        let secret = Secret::new(format!("whsec_{}", STANDARD.encode(b"0123456789abcdef0123456789abcdef")));
+        assert!(!verify(&secret, "msg_1", &i64::MIN.to_string(), "", b"", 1_700_000_000));
+        assert!(!verify(&secret, "msg_1", &i64::MAX.to_string(), "", b"", -1_700_000_000));
     }
 
     #[test]
