@@ -4,6 +4,10 @@ All notable changes to the kernel contract and core modules. Breaking changes in
 
 ## Unreleased
 
+Sign in with Apple:
+- `apple` OIDC provider with a client secret signed per request from the Sign in with Apple key, `form_post` answered at `/auth/oidc/apple/callback` (cookies ignored on that route through `kernel::http::CookielessPaths`), the name kept from the first sign-in, a native iOS finish (`native`, `name`), and refresh tokens revoked on unlink and erasure (`identity.oauth_accounts.refresh_sealed`, `client_id`).
+- `email_verified` is accepted as a boolean or the strings Apple sends.
+
 Robots:
 - Every response carries `X-Robots-Tag: noindex, nofollow, noarchive`, so no API response (`openapi.json`, problems, admin routes) can end up in a search index if a URL leaks. The browser-facing `robots.txt` lives in `frontend-boilerplate`, which fronts `/api`.
 

@@ -36,5 +36,6 @@ aws-lc-rs.workspace = true
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation", "conditional-ui"] }
 
 [dev-dependencies]
+tower.workspace = true
 proptest.workspace = true
 kernel = { workspace = true, features = ["testing"] }

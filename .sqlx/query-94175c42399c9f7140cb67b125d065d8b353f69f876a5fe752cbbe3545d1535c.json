@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE identity.ceremonies SET state = jsonb_set(state, '{name}', to_jsonb($2::text))\n             WHERE id = $1 AND kind = 'oidc' AND expires_at > now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "94175c42399c9f7140cb67b125d065d8b353f69f876a5fe752cbbe3545d1535c"
+}

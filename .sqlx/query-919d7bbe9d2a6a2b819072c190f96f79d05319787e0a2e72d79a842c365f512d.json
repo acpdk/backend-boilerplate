@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE identity.oauth_accounts SET refresh_sealed = $1, client_id = $2 WHERE provider = $3 AND subject = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "919d7bbe9d2a6a2b819072c190f96f79d05319787e0a2e72d79a842c365f512d"
+}

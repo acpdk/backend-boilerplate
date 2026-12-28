@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT provider AS \"provider!\", refresh_sealed, client_id FROM identity.oauth_accounts WHERE user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.oauth_accounts",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "refresh_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "identity.oauth_accounts",
+            "name": "refresh_sealed"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity.oauth_accounts",
+            "name": "client_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "cb17a73b083b78c37c63fe696d9c7d3f4f3bad570e06385a45bfad1544d613c3"
+}

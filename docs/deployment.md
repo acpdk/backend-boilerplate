@@ -10,6 +10,7 @@
 | Resend | Verified sending domain, API key, webhook to `/api/v1/webhooks/resend` (bounced, complained, suppressed) |
 | Paddle | Sandbox first, then live. API key with subscription, customer and portal permissions; notification destination to `/api/v1/webhooks/paddle` for `subscription.*` |
 | Google (optional) | OAuth client with redirect URI `https://app.example.com/auth/callback/google` |
+| Apple (optional, required next to Google in iOS apps) | In Apple Developer: a Services ID with the domain and the return URL `https://app.example.com/api/v1/auth/oidc/apple/callback`, Sign in with Apple enabled on the app's bundle id, and a Sign in with Apple key (`.p8`) in `deploy/secrets/apple_signin_key` with its key id and team id |
 | Turnstile | Widget for the frontend; its secret goes in `deploy/secrets/turnstile_secret`. Required in production: it is the account-wide brake on password guessing |
 | Device attestation (optional) | For the mobile apps: `IDENTITY_APPLE_APP_IDS` for App Attest; `IDENTITY_PLAY_INTEGRITY_PACKAGE` and a Google service account key with the Play Integrity API enabled (`IDENTITY_GOOGLE_SERVICE_ACCOUNT_FILE`) for Android |
 | Push (optional) | Apple: an APNs token key (`.p8`) with its key id and team id, and the app's bundle id as topic (`PUSH_APNS_*`). Android: a Firebase project for the app and a service account key with the Firebase Cloud Messaging API (`PUSH_FCM_SERVICE_ACCOUNT_FILE`) |

@@ -54,6 +54,14 @@ async fn export(state: &AppState, user_id: Uuid) -> Result<Value, AppError> {
 }
 
 async fn erase(state: &AppState, user_id: Uuid) -> Result<(), AppError> {
+    let grants = sqlx::query_as!(
+        crate::oidc::Grant,
+        r#"SELECT provider AS "provider!", refresh_sealed, client_id FROM identity.oauth_accounts WHERE user_id = $1"#,
+        user_id
+    )
+    .fetch_all(&state.db)
+    .await?;
+    crate::oidc::revoke(state, user_id, &grants).await;
     sqlx::query!("DELETE FROM identity.users WHERE id = $1", user_id).execute(&state.db).await?;
     state.vault()?.shred(user_id).await
 }

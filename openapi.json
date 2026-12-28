@@ -276,6 +276,38 @@
         }
       }
     },
+    "/api/v1/auth/oidc/{provider}/callback": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Back to the web app's callback page"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/oidc/{provider}/finish": {
       "post": {
         "tags": [
@@ -2832,6 +2864,15 @@
         "properties": {
           "code": {
             "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "native": {
+            "type": "boolean"
           },
           "state": {
             "type": "string"
